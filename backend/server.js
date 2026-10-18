@@ -348,53 +348,185 @@ app.get(["/getPosts", "/post"], auth, async (req, res) => {
 
 // EXPLORE: Trending Helpers & Endpoints
 
+const PUBLIC_PROFILE_FIELDS = {
+  fullname: 1,
+  fullName: 1,
+  profilePhoto: 1,
+  department: 1,
+  role: 1,
+};
+
+async function getExcludedUserIds() {
+  const userCollec = getUserCollec();
+  const excludedUsers = await userCollec
+    .find(
+      { accountStatus: { $in: ["suspended", "pending"] } },
+      { projection: { _id: 1 } }
+    )
+    .toArray();
+
+  if (!excludedUsers || excludedUsers.length === 0) {
+    return [];
+  }
+
+  const excluded = [];
+  const seen = new Set();
+  for (const u of excludedUsers) {
+    if (!u || !u._id) continue;
+    const str = u._id.toString();
+    if (!seen.has(str)) {
+      seen.add(str);
+      const objId = ObjectId.isValid(u._id) && !(u._id instanceof ObjectId)
+        ? new ObjectId(u._id)
+        : u._id;
+      excluded.push(objId);
+    }
+  }
+  return excluded;
+}
+
+function computeEngagement(post) {
+  if (!post) return 0;
+  const postAuthorIdStr = post.authorId ? post.authorId.toString() : null;
+
+  const distinctLikers = new Set();
+  if (Array.isArray(post.likes)) {
+    for (const liker of post.likes) {
+      if (!liker) continue;
+      const likerIdStr = typeof liker === "object" && liker._id
+        ? liker._id.toString()
+        : typeof liker.toString === "function"
+          ? liker.toString()
+          : String(liker);
+      if (!likerIdStr || likerIdStr === "[object Object]") continue;
+      if (postAuthorIdStr && likerIdStr === postAuthorIdStr) continue;
+      distinctLikers.add(likerIdStr);
+    }
+  }
+
+  const distinctCommenters = new Set();
+  if (Array.isArray(post.comments)) {
+    for (const comment of post.comments) {
+      if (!comment || !comment.authorId) continue;
+      if (comment.flagged) continue;
+      const commenterIdStr = typeof comment.authorId === "object" && comment.authorId._id
+        ? comment.authorId._id.toString()
+        : typeof comment.authorId.toString === "function"
+          ? comment.authorId.toString()
+          : String(comment.authorId);
+      if (!commenterIdStr || commenterIdStr === "[object Object]") continue;
+      if (postAuthorIdStr && commenterIdStr === postAuthorIdStr) continue;
+      distinctCommenters.add(commenterIdStr);
+    }
+  }
+
+  return distinctLikers.size + 2 * distinctCommenters.size;
+}
+
+function percentileThreshold(sortedAscendingScores, percentile = 0.7) {
+  if (!Array.isArray(sortedAscendingScores) || sortedAscendingScores.length < 10) {
+    return 0;
+  }
+  const len = sortedAscendingScores.length;
+  const clampedPercentile = Math.min(1, Math.max(0, percentile));
+  const index = Math.min(len - 1, Math.max(0, Math.floor(len * clampedPercentile)));
+  return sortedAscendingScores[index];
+}
+
 async function getTrendingPosts(limit = 25) {
   const postCollec = getPostCollec();
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const excludedUserIds = await getExcludedUserIds();
 
   const recentEligible = await postCollec
-    .find({
-      archived: { $ne: true },
-      authorId: { $exists: true, $ne: null },
-      createdAt: { $gte: sevenDaysAgo },
-    })
-    .sort({ createdAt: -1 })
-    .limit(500)
+    .find(
+      {
+        archived: { $ne: true },
+        flagged: { $ne: true },
+        createdAt: { $gte: sevenDaysAgo },
+        authorId: { $exists: true, $nin: [null, ...excludedUserIds] },
+      },
+      {
+        projection: {
+          _id: 1,
+          authorId: 1,
+          createdAt: 1,
+          likes: 1,
+          "comments.authorId": 1,
+          "comments.flagged": 1,
+        },
+      }
+    )
     .toArray();
 
   const scored = recentEligible.map((post) => {
-    const likes = post.likes?.length || 0;
-    const comments = post.comments?.length || 0;
-    const hoursSincePosted = Math.max(0, (Date.now() - new Date(post.createdAt).getTime()) / 36e5);
-    const engagement = likes + comments * 2;
+    const engagement = computeEngagement(post);
+    const createdTimeMs = post.createdAt ? new Date(post.createdAt).getTime() : NaN;
+    const hoursSincePosted = !isNaN(createdTimeMs)
+      ? Math.max(0, (Date.now() - createdTimeMs) / 36e5)
+      : 0;
     const trendScore = engagement / Math.pow(hoursSincePosted + 2, 1.5);
     return { ...post, engagement, trendScore };
   });
 
   const withEngagement = scored.filter((p) => p.engagement > 0);
 
-  const TRENDING_PERCENTILE = 0.7; // top 30% of posts that have any engagement
   const engagementValues = withEngagement.map((p) => p.engagement).sort((a, b) => a - b);
-  const percentileIndex = Math.floor(engagementValues.length * TRENDING_PERCENTILE);
-  const dynamicEngagementThreshold = engagementValues[percentileIndex] ?? 0;
+  const dynamicEngagementThreshold = percentileThreshold(engagementValues, 0.7);
 
-  return withEngagement
-    .filter((p) => p.engagement >= dynamicEngagementThreshold)
-    .sort((a, b) => b.trendScore - a.trendScore || new Date(b.createdAt) - new Date(a.createdAt))
-    .slice(0, limit)
-    .map(({ engagement, trendScore, ...p }) => ({ ...p, isTrending: true }));
+  const passingPosts = withEngagement.filter(
+    (p) => p.engagement >= dynamicEngagementThreshold
+  );
+
+  passingPosts.sort((a, b) => {
+    if (b.trendScore !== a.trendScore) {
+      return b.trendScore - a.trendScore;
+    }
+    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
+  });
+
+  const topPosts = passingPosts.slice(0, limit);
+  if (topPosts.length === 0) return [];
+
+  const winningIds = topPosts.map((p) => p._id);
+  const fullPosts = await postCollec
+    .find({ _id: { $in: winningIds } })
+    .toArray();
+
+  const postMap = new Map();
+  fullPosts.forEach((p) => postMap.set(p._id.toString(), p));
+
+  return winningIds
+    .map((id) => postMap.get(id.toString()))
+    .filter(Boolean)
+    .map((p) => {
+      const postObj = { ...p };
+      delete postObj.engagement;
+      delete postObj.trendScore;
+      postObj.isTrending = true;
+      return postObj;
+    });
 }
 
 async function getTrendingPeople(currentUserId, limit = 15) {
   const userCollec = getUserCollec();
   const followCollec = getFollowCollec();
   const postCollec = getPostCollec();
-  const cUserId = new ObjectId(currentUserId);
+  const cUserId = ObjectId.isValid(currentUserId) ? new ObjectId(currentUserId) : null;
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   const authorStats = await postCollec
     .aggregate([
-      { $match: { archived: { $ne: true } } },
+      {
+        $match: {
+          archived: { $ne: true },
+          flagged: { $ne: true },
+          authorId: { $exists: true, $ne: null },
+          createdAt: { $gte: sevenDaysAgo },
+        },
+      },
       {
         $group: {
           _id: "$authorId",
@@ -408,12 +540,14 @@ async function getTrendingPeople(currentUserId, limit = 15) {
 
   const statsMap = new Map();
   authorStats.forEach((s) => {
-    statsMap.set(s._id.toString(), {
-      totalLikes: s.totalLikes,
-      totalComments: s.totalComments,
-      postCount: s.postCount,
-      engagement: s.totalLikes + s.totalComments * 2,
-    });
+    if (s && s._id) {
+      statsMap.set(s._id.toString(), {
+        totalLikes: s.totalLikes,
+        totalComments: s.totalComments,
+        postCount: s.postCount,
+        engagement: s.totalLikes + s.totalComments * 2,
+      });
+    }
   });
 
   const followerAgg = await followCollec
@@ -423,23 +557,31 @@ async function getTrendingPeople(currentUserId, limit = 15) {
         $group: {
           _id: { $toString: "$followingId" },
           followerCount: { $sum: 1 },
-          recentGrowth: { $sum: { $cond: [{ $gte: ["$updatedAt", sevenDaysAgo] }, 1, 0] } },
+          recentGrowth: { $sum: { $cond: [{ $gte: [{ $ifNull: ["$updatedAt", "$createdAt"] }, sevenDaysAgo] }, 1, 0] } },
         },
       },
     ])
     .toArray();
 
   const followerMap = new Map();
-  followerAgg.forEach((f) =>
-    followerMap.set(f._id, { followerCount: f.followerCount, recentGrowth: f.recentGrowth })
-  );
+  followerAgg.forEach((f) => {
+    if (f && f._id) {
+      followerMap.set(f._id, { followerCount: f.followerCount, recentGrowth: f.recentGrowth });
+    }
+  });
 
   const users = await userCollec
-    .find({ _id: { $ne: cUserId }, accountStatus: { $ne: "suspended" } }, { projection: { password: 0 } })
+    .find(
+      {
+        ...(cUserId ? { _id: { $ne: cUserId } } : {}),
+        accountStatus: { $nin: ["suspended", "pending"] },
+      },
+      { projection: PUBLIC_PROFILE_FIELDS }
+    )
     .toArray();
 
   const candidates = users.map((user) => {
-    const idStr = user._id.toString();
+    const idStr = user._id ? user._id.toString() : "";
     const followData = followerMap.get(idStr) || { followerCount: 0, recentGrowth: 0 };
     const stats = statsMap.get(idStr) || { totalLikes: 0, totalComments: 0, postCount: 0, engagement: 0 };
     return { ...user, ...followData, ...stats };
@@ -447,10 +589,8 @@ async function getTrendingPeople(currentUserId, limit = 15) {
 
   const growingCandidates = candidates.filter((u) => u.recentGrowth > 0);
 
-  const TRENDING_PERCENTILE = 0.7; // top 30% of users who are growing at all
   const growthValues = growingCandidates.map((u) => u.recentGrowth).sort((a, b) => a - b);
-  const percentileIndex = Math.floor(growthValues.length * TRENDING_PERCENTILE);
-  const dynamicGrowthThreshold = growthValues[percentileIndex] ?? 0;
+  const dynamicGrowthThreshold = percentileThreshold(growthValues, 0.7);
 
   const trendingCandidates = growingCandidates.filter(
     (u) => u.recentGrowth >= dynamicGrowthThreshold
@@ -463,12 +603,14 @@ async function getTrendingPeople(currentUserId, limit = 15) {
   });
 
   const topCandidates = trendingCandidates.slice(0, limit);
-  const topCandidateIds = topCandidates.map((u) => u._id);
-  const topCandidateIdsStr = topCandidates.map((u) => u._id.toString());
+  const topCandidateIds = topCandidates.map((u) => u._id).filter(Boolean);
+  const topCandidateIdsStr = topCandidates.map((u) => u._id ? u._id.toString() : "").filter(Boolean);
+
+  const cUserMatches = cUserId ? [cUserId, cUserId.toString()] : [];
 
   const myFollows = await followCollec
     .find({
-      followerId: { $in: [cUserId, cUserId.toString()] },
+      followerId: { $in: cUserMatches },
       followingId: { $in: [...topCandidateIds, ...topCandidateIdsStr] },
     })
     .toArray();
@@ -476,19 +618,27 @@ async function getTrendingPeople(currentUserId, limit = 15) {
   const theirFollows = await followCollec
     .find({
       followerId: { $in: [...topCandidateIds, ...topCandidateIdsStr] },
-      followingId: { $in: [cUserId, cUserId.toString()] },
+      followingId: { $in: cUserMatches },
       status: "accepted",
     })
     .toArray();
 
   const myFollowMap = new Map();
-  myFollows.forEach((f) => myFollowMap.set(f.followingId.toString(), f.status));
+  myFollows.forEach((f) => {
+    if (f && f.followingId) {
+      myFollowMap.set(f.followingId.toString(), f.status);
+    }
+  });
 
   const theirFollowSet = new Set();
-  theirFollows.forEach((f) => theirFollowSet.add(f.followerId.toString()));
+  theirFollows.forEach((f) => {
+    if (f && f.followerId) {
+      theirFollowSet.add(f.followerId.toString());
+    }
+  });
 
   return topCandidates.map((user) => {
-    const uId = user._id.toString();
+    const uId = user._id ? user._id.toString() : "";
     const myStatus = myFollowMap.get(uId);
     let relationshipStatus = "none";
     if (myStatus === "accepted") relationshipStatus = "following";
@@ -514,7 +664,8 @@ app.get("/explore/trending", auth, async (req, res) => {
 // Dedicated Trending Posts endpoint
 app.get(["/explore/posts", "/api/posts/trending", "/api/posts/explore/trending"], auth, async (req, res) => {
   try {
-    const limit = Math.min(parseInt(req.query.limit) || 25, 50);
+    const parsedLimit = parseInt(req.query.limit, 10);
+    const limit = isNaN(parsedLimit) ? 25 : Math.min(Math.max(parsedLimit, 1), 50);
     const posts = await getTrendingPosts(limit);
     res.send(posts);
   } catch (err) {
@@ -525,7 +676,8 @@ app.get(["/explore/posts", "/api/posts/trending", "/api/posts/explore/trending"]
 
 app.get(["/explore/profiles", "/api/profiles/trending"], auth, async (req, res) => {
   try {
-    const limit = Math.min(parseInt(req.query.limit) || 15, 30);
+    const parsedLimit = parseInt(req.query.limit, 10);
+    const limit = isNaN(parsedLimit) ? 15 : Math.min(Math.max(parsedLimit, 1), 30);
     const profiles = await getTrendingPeople(req.user.id, limit);
     res.send(profiles);
   } catch (err) {
@@ -1220,7 +1372,7 @@ app.patch("/notifications/read-all", auth, async (req, res) => {
   }
 });
 
- app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
+app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
   try {
     const userCollec = getUserCollec();
     const notifCollec = getNotifCollec();
@@ -1270,7 +1422,7 @@ connectDB()
     process.exit(1);
   });
 
-  app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
+app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
   try {
     const postCollec = getPostCollec();
     const userCollec = getUserCollec();

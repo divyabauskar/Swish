@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
@@ -18,11 +18,12 @@ function Explore() {
   const [profileActionLoading, setProfileActionLoading] = useState({});
 
   // Likes & comments state for posts
-  const [likedPosts, setLikedPosts] = useState({});
+  const [likedOverrides, setLikedOverrides] = useState({});
   const [likeCounts, setLikeCounts] = useState({});
   const [commentsByPost, setCommentsByPost] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
   const [expandedComments, setExpandedComments] = useState({});
+  const likingInProgressRef = useRef(new Set());
 
   // Fetch current user profile
   useEffect(() => {
@@ -49,19 +50,14 @@ function Explore() {
         setProfiles(people);
         setPosts(postsData);
 
-        const initialLiked = {};
         const initialCounts = {};
         const initialComments = {};
 
         postsData.forEach((p) => {
-          initialLiked[p._id] = (p.likes || []).some(
-            (id) => id === profile?._id || id?.toString?.() === profile?._id
-          );
           initialCounts[p._id] = p.likes?.length || 0;
           initialComments[p._id] = p.comments || [];
         });
 
-        setLikedPosts(initialLiked);
         setLikeCounts(initialCounts);
         setCommentsByPost(initialComments);
       })
@@ -82,24 +78,60 @@ function Explore() {
     return () => {
       isMounted = false;
     };
-  }, [profile?._id]);
+  }, []);
+
+  // Derive liked map from posts and profile?._id
+  const profileId = profile?._id;
+  const derivedLiked = useMemo(() => {
+    const map = {};
+    const currentUserId = profileId ? String(profileId) : null;
+    if (!currentUserId) return map;
+
+    posts.forEach((p) => {
+      map[p._id] = (p.likes || []).some(
+        (id) => (id?.toString ? id.toString() : String(id)) === currentUserId
+      );
+    });
+    return map;
+  }, [posts, profileId]);
 
   // Handle like toggle
   const handleLikeToggle = (postId) => {
-    const isLiked = !!likedPosts[postId];
+    if (likingInProgressRef.current.has(postId)) {
+      return;
+    }
+    likingInProgressRef.current.add(postId);
 
-    setLikedPosts((prev) => ({ ...prev, [postId]: !isLiked }));
-    setLikeCounts((prev) => {
-      const current = prev[postId] || 0;
-      return { ...prev, [postId]: isLiked ? Math.max(current - 1, 0) : current + 1 };
-    });
+    const wasLiked =
+      likedOverrides[postId] !== undefined
+        ? likedOverrides[postId]
+        : !!derivedLiked[postId];
+    const prevCount = likeCounts[postId] || 0;
+
+    setLikedOverrides((prev) => ({ ...prev, [postId]: !wasLiked }));
+    setLikeCounts((prev) => ({
+      ...prev,
+      [postId]: wasLiked ? Math.max(prevCount - 1, 0) : prevCount + 1,
+    }));
 
     axios
       .patch(`http://localhost:3000/post/${postId}/like`, {}, { withCredentials: true })
+      .then((res) => {
+        const { liked, likeCount } = res.data || {};
+        if (typeof liked === 'boolean') {
+          setLikedOverrides((prev) => ({ ...prev, [postId]: liked }));
+        }
+        if (typeof likeCount === 'number') {
+          setLikeCounts((prev) => ({ ...prev, [postId]: likeCount }));
+        }
+      })
       .catch((err) => {
         console.error('Error toggling like:', err);
-        setLikedPosts((prev) => ({ ...prev, [postId]: isLiked }));
-        setLikeCounts((prev) => ({ ...prev, [postId]: prev[postId] }));
+        setLikedOverrides((prev) => ({ ...prev, [postId]: wasLiked }));
+        setLikeCounts((prev) => ({ ...prev, [postId]: prevCount }));
+      })
+      .finally(() => {
+        likingInProgressRef.current.delete(postId);
       });
   };
 
@@ -335,7 +367,10 @@ function Explore() {
 
           {!loadingPosts &&
             posts.map((post) => {
-              const isLiked = !!likedPosts[post._id];
+              const isLiked =
+                likedOverrides[post._id] !== undefined
+                  ? likedOverrides[post._id]
+                  : !!derivedLiked[post._id];
               const likeCount = likeCounts[post._id] || 0;
               const comments = commentsByPost[post._id] || [];
               const isExpanded = !!expandedComments[post._id];
