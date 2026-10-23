@@ -3,7 +3,6 @@ require("dotenv").config();
 
 const client = new MongoClient(process.env.MONGO_URL);
 let db;
-
 async function connectDB() {
   await client.connect();
   db = client.db("Swish");
@@ -36,4 +35,18 @@ function getNotifCollec() {
   return db.collection("notifications");
 }
 
-module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec };
+
+function getConfessionCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("confessions");
+}
+
+ 
+
+module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getConfessionCollec };
+
+
+
+
+
+ 

@@ -1,0 +1,17 @@
+.confessions-page { padding: 24px 20px; }
+.confessions-page h1 { margin: 3px 0 8px; color: #241E30; font-family: 'Fraunces', serif; font-size: 27px; }
+.confessions-intro { margin: 0 0 20px; color: #6B6478; font-size: 13px; line-height: 1.5; }
+.confession-form { padding: 16px; background: #fff; border: 1px solid #F0E6D8; border-radius: 16px; }
+.confession-form label { display: block; margin-bottom: 8px; color: #241E30; font-size: 13px; font-weight: 700; }
+.confession-form textarea { box-sizing: border-box; width: 100%; resize: vertical; border: 1px solid #EDE3D6; border-radius: 10px; padding: 11px; font: inherit; font-size: 13px; outline: none; }
+.confession-form textarea:focus { border-color: #FF5C7A; }
+.confession-form-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.confession-form-footer small { color: #8A8293; }
+.confession-form-footer button { border: 0; border-radius: 20px; padding: 10px 16px; background: linear-gradient(120deg, #FF5C7A, #FFB347); color: #241E30; font-weight: 700; cursor: pointer; }
+.confession-form-footer button:disabled { opacity: .55; cursor: not-allowed; }
+.confession-error { color: #B4233F; font-size: 13px; }
+.confession-list { display: grid; gap: 12px; margin-top: 22px; }
+.confession-card { padding: 15px; background: #fff; border: 1px solid #F0E6D8; border-radius: 14px; }
+.confession-card p { margin: 0 0 10px; color: #241E30; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.confession-card time { color: #8A8293; font-size: 11px; }
+.confession-empty { color: #6B6478; font-size: 13px; text-align: center; padding: 18px 0; }

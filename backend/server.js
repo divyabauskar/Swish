@@ -6,7 +6,7 @@ let cookieParser = require("cookie-parser");
 let bcrypt = require("bcryptjs");
 let jwt = require("jsonwebtoken");
 let { ObjectId } = require("mongodb");
-let { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec } = require("./config/db");
+let { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getConfessionCollec } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
 let app = express();
@@ -41,6 +41,33 @@ function requireFacultyOrAdmin(req, res, next) {
   }
   next();
 }
+
+app.get("/confessions", auth, async (req, res) => {
+  try {
+    const confessions = await getConfessionCollec()
+      .find({}, { projection: { text: 1, createdAt: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(confessions);
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.post("/confessions", auth, async (req, res) => {
+  try {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) return res.status(400).send("Please write a confession first.");
+    if (text.length > 1000) return res.status(400).send("Confessions must be 1000 characters or fewer.");
+
+    const confession = { text, createdAt: new Date() };
+    const result = await getConfessionCollec().insertOne(confession);
+    res.status(201).send({ ...confession, _id: result.insertedId });
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
 
 app.post("/register", async (req, res) => {
   try {
