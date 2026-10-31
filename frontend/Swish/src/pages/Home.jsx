@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
 import BottomNav from '../components/BottomNav';
+import CampusPulseCard from '../components/CampusPulseCard';
+import CampusPulseModal from '../components/CampusPulseModal';
+import { getPreviewDigestFromUrl } from '../components/digestPreviewFixtures';
 import '../components/Layout.css';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
@@ -11,6 +14,8 @@ function Home() {
   const nav = useNavigate();
   let stories = ["Coding Club", "Aarav", "Drama Soc", "Debate"];
 
+  const [digest, setDigest] = useState(null);
+  const [showPulseModal, setShowPulseModal] = useState(false);
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -72,6 +77,47 @@ function Home() {
       .finally(() => {
         if (isMounted) setLoading(false);
       });
+
+    // Campus Pulse Digest loader
+    const preview = getPreviewDigestFromUrl();
+    if (preview !== undefined) {
+      setDigest(preview);
+      if (preview && preview.showPopup) {
+        const timer = setTimeout(() => {
+          if (isMounted) setShowPulseModal(true);
+        }, 800);
+        return () => {
+          isMounted = false;
+          clearTimeout(timer);
+        };
+      }
+    } else {
+      axios
+        .get('http://localhost:3000/explore/digest', { withCredentials: true })
+        .then((res) => {
+          if (!isMounted || !res.data?.digest) return;
+          const liveDigest = res.data.digest;
+          setDigest(liveDigest);
+
+          if (liveDigest.showPopup) {
+            setTimeout(() => {
+              if (isMounted) {
+                setShowPulseModal(true);
+                axios
+                  .post(
+                    'http://localhost:3000/explore/digest/seen',
+                    { weekKey: liveDigest.weekKey },
+                    { withCredentials: true }
+                  )
+                  .catch(() => {});
+              }
+            }, 800);
+          }
+        })
+        .catch(() => {
+          // Never delay, block or break Home on error
+        });
+    }
 
     return () => {
       isMounted = false;
@@ -240,6 +286,9 @@ function Home() {
             </div>
           ))}
         </div>
+
+        {/* Campus Pulse Digest Card */}
+        <CampusPulseCard digest={digest} />
 
         <div className="myposts-feed feed-placeholder">
           {loading && <p className="no-posts-text">Loading feed...</p>}
@@ -524,6 +573,12 @@ function Home() {
           </div>
         </div>
       )}
+
+      <CampusPulseModal
+        digest={digest}
+        isOpen={showPulseModal}
+        onClose={() => setShowPulseModal(false)}
+      />
     </div>
   );
 }

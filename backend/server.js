@@ -9,6 +9,10 @@ let { ObjectId } = require("mongodb");
 let { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getConfessionCollec } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
+const { invalidateLiveDigest } = require("./services/digest/revalidation");
+const digestRouter = require("./routes/digest");
+const { startDigestScheduler } = require("./services/digest/scheduler");
+const digestDataAccess = require("./services/digest/dataAccess");
 let app = express();
 let SECRET = process.env.JWT_SECRET;
 
@@ -818,6 +822,7 @@ app.delete(["/deletePost/:id", "/post/:id"], auth, async (req, res) => {
     }
 
     await postCollec.deleteOne({ _id: postId });
+    try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Post deleted successfully");
   } catch (err) {
     res.status(500).send(err.message);
@@ -836,6 +841,7 @@ app.patch(["/archivePost/:id", "/post/:id/archive"], auth, async (req, res) => {
     if (!isAuthor) return res.status(403).send("Not authorized to archive this post");
 
     await postCollec.updateOne({ _id: postId }, { $set: { archived: true } });
+    try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Post archived successfully");
   } catch (err) {
     res.status(500).send(err.message);
@@ -853,11 +859,26 @@ app.patch("/post/:id/like", auth, async (req, res) => {
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
 
-    const likes = post.likes || [];
-    const alreadyLiked = likes.some((id) => id.toString() === req.user.id);
+    // Single atomic conditional unlike: matches only if user is already in likes
+    const unlikeResult = await postCollec.findOneAndUpdate(
+      { _id: postId, likes: userId },
+      {
+        $pull: {
+          likes: userId,
+          likeEvents: { user: userId },
+        },
+      },
+      { returnDocument: "after" }
+    );
 
-    if (alreadyLiked) {
-      await postCollec.updateOne({ _id: postId }, { $pull: { likes: userId } });
+    let liked;
+    let updated;
+
+    if (unlikeResult) {
+      // User was already in likes and has been atomically unliked
+      liked = false;
+      updated = unlikeResult;
+
       // Remove any existing unread like notification from this user for this post
       await notifCollec.deleteMany({
         recipientId: post.authorId,
@@ -866,11 +887,22 @@ app.patch("/post/:id/like", auth, async (req, res) => {
         postId: postId,
       });
     } else {
-      await postCollec.updateOne({ _id: postId }, { $addToSet: { likes: userId } });
+      // User was NOT in likes: single atomic conditional like adding both likes and likeEvents
+      const likeResult = await postCollec.findOneAndUpdate(
+        { _id: postId, likes: { $ne: userId } },
+        {
+          $addToSet: { likes: userId },
+          $push: { likeEvents: { user: userId, at: new Date() } },
+        },
+        { returnDocument: "after" }
+      );
 
-      // Create notification only if actor !== postOwner
+      liked = true;
+      updated = likeResult || (await postCollec.findOne({ _id: postId }));
+
+      // Create notification only if like update actually matched (not double-tap) and actor !== postOwner
       const postAuthorIdStr = post.authorId?.toString();
-      if (postAuthorIdStr && postAuthorIdStr !== req.user.id) {
+      if (likeResult && postAuthorIdStr && postAuthorIdStr !== req.user.id) {
         const actorUser = await userCollec.findOne({ _id: userId });
         await notifCollec.insertOne({
           recipientId: post.authorId,
@@ -885,8 +917,8 @@ app.patch("/post/:id/like", auth, async (req, res) => {
       }
     }
 
-    const updated = await postCollec.findOne({ _id: postId });
-    res.send({ liked: !alreadyLiked, likeCount: updated.likes?.length || 0 });
+    // Exact same response shape: { liked, likeCount }
+    res.send({ liked, likeCount: updated.likes?.length || 0 });
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -959,6 +991,7 @@ app.delete("/post/:postId/comment/:commentId", auth, async (req, res) => {
     }
 
     await postCollec.updateOne({ _id: postId }, { $pull: { comments: { _id: commentId } } });
+    try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Comment deleted");
   } catch (err) {
     res.status(500).send(err.message);
@@ -1442,12 +1475,17 @@ app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
 
 connectDB()
   .then(() => {
-    app.listen(3000, () => console.log("Server running on 3000"));
+    app.listen(3000, () => {
+      console.log("Server running on 3000");
+      startDigestScheduler(digestDataAccess);
+    });
   })
   .catch((err) => {
     console.error("Failed to connect to MongoDB:", err.message);
     process.exit(1);
   });
+
+app.use("/explore/digest", auth, digestRouter);
 
 app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
   try {
@@ -1476,6 +1514,7 @@ app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
         },
       }
     );
+    try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
 
     if (post.authorId) {
       await notifCollec.insertOne({
@@ -1525,6 +1564,7 @@ app.patch("/post/:postId/comment/:commentId/flag", auth, requireFacultyOrAdmin, 
         },
       }
     );
+    try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
 
     if (comment.authorId) {
       await notifCollec.insertOne({
