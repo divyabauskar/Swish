@@ -285,6 +285,8 @@ html, body {
   z-index: 1000;
   animation: toastFade 0.25s ease-out;
 }
+.load-more-posts { display:block; margin:18px auto 26px; padding:11px 20px; border:1px solid #EDE3D6; border-radius:20px; background:#fff; color:#241E30; font-weight:700; cursor:pointer; }
+.load-more-posts:disabled { opacity:.65; cursor:wait; }
 
 .settings-page { padding-bottom: 30px; }
 .settings-page > header { display:flex; align-items:center; gap:16px; padding:18px 20px; border-bottom:1px solid #F0E6D8; }

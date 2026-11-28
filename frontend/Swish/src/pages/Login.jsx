@@ -8,6 +8,8 @@ function Login() {
   let [email, setEmail] = useState("");
   let [password, setPassword] = useState("");
   let [toast, setToast] = useState({ message: "", type: "" });
+  let [verificationRequired, setVerificationRequired] = useState(false);
+  let [verificationCode, setVerificationCode] = useState("");
   let nav = useNavigate();
 
   let showToast = (message, type = "success") => {
@@ -17,7 +19,7 @@ function Login() {
 
   let handleSubmit = (event) => {
     event.preventDefault();
-    let obj = { email, password };
+    let obj = { email: email.trim().toLowerCase(), password };
 
     axios
       .post("http://localhost:3000/login", obj, { withCredentials: true })
@@ -34,8 +36,20 @@ function Login() {
         }, 800);
       })
       .catch((err) => {
+        if (err.response?.status === 403 && String(err.response?.data).toLowerCase().includes("verify your campus email")) setVerificationRequired(true);
         showToast(getErrorMessage(err), "error");
       });
+  };
+
+  let handleVerify = (event) => {
+    event.preventDefault();
+    axios.post("http://localhost:3000/verify-email", { email: email.trim().toLowerCase(), code: verificationCode })
+      .then((res) => {
+        showToast(res.data, "success");
+        setVerificationRequired(false);
+        setVerificationCode("");
+      })
+      .catch((err) => showToast(getErrorMessage(err), "error"));
   };
 
   return (
@@ -46,7 +60,7 @@ function Login() {
         </div>
       )}
 
-      <form className="form-card" onSubmit={handleSubmit}>
+      <form className="form-card" onSubmit={verificationRequired ? handleVerify : handleSubmit}>
         <h2>Welcome Back</h2>
         <p className="form-subtitle">Log in to your campus account</p>
 
@@ -70,7 +84,12 @@ function Login() {
           required
         />
 
-        <button type="submit">Log In</button>
+        {verificationRequired && <>
+          <label htmlFor="loginVerificationCode">Email verification code</label>
+          <input id="loginVerificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))} required />
+        </>}
+        <button type="submit">{verificationRequired ? "Verify email" : "Log In"}</button>
+        <button type="button" onClick={() => axios.post("http://localhost:3000/resend-verification", { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend verification code</button>
         <p className="form-footer">
           Don't have an account? <a href="/signup">Sign up</a>
         </p>

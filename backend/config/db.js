@@ -9,10 +9,13 @@ async function connectDB() {
   console.log("MongoDB connected successfully");
 
   await db.collection("posts").createIndex({ createdAt: -1 });
+  await db.collection("posts").createIndex({ createdAt: -1, _id: -1 });
   await db.collection("follows").createIndex({ followerId: 1, followingId: 1 }, { unique: true });
   await db.collection("follows").createIndex({ followingId: 1, status: 1 });
   await db.collection("follows").createIndex({ followerId: 1, status: 1 });
   await db.collection("notifications").createIndex({ recipientId: 1, createdAt: -1 });
+  await db.collection("reports").createIndex({ postId: 1, reporterId: 1 }, { unique: true });
+  await db.collection("reports").createIndex({ status: 1, createdAt: -1 });
 }
 
 function getUserCollec() {
@@ -45,6 +48,11 @@ function getConfessionCollec() {
   return db.collection("confessions");
 }
 
+function getReportCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("reports");
+}
 
 
-module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getCampusChatCollec, getConfessionCollec };
+
+module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getCampusChatCollec, getConfessionCollec, getReportCollec };

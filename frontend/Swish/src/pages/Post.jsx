@@ -15,6 +15,7 @@ const Post = () => {
   const [song, setSong] = useState("");
   const [driveLink, setDriveLink] = useState("");
   const [images, setImages] = useState([]);
+  const [imageFiles, setImageFiles] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
   const [pollQuestion, setPollQuestion] = useState("");
@@ -48,6 +49,7 @@ const Post = () => {
     setSong("");
     setDriveLink("");
     setImages([]);
+    setImageFiles([]);
     setPollQuestion("");
     setPollOptions(["", ""]);
     setShowModal(true);
@@ -64,11 +66,18 @@ const Post = () => {
       return;
     }
 
+    const validFiles = [];
+
     files.forEach((file) => {
+      if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+        showToast(`${file.name} is not a supported image type.`, "error");
+        return;
+      }
       if (file.size > 2 * 1024 * 1024) {
         showToast(`${file.name} is larger than 2MB. Please choose smaller images.`, "error");
         return;
       }
+      validFiles.push(file);
       const reader = new FileReader();
       reader.onloadend = () => {
         setImages((prev) => [...prev, reader.result].slice(0, 10));
@@ -76,11 +85,14 @@ const Post = () => {
       reader.readAsDataURL(file);
     });
 
+    setImageFiles((prev) => [...prev, ...validFiles].slice(0, 10));
+
     e.target.value = "";
   };
 
   const removeImage = (indexToRemove) => {
     setImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setImageFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
   const updatePollOption = (index, value) => {
@@ -125,24 +137,20 @@ const Post = () => {
             question: pollQuestion,
             options: pollOptions
               .filter((opt) => opt.trim() !== "")
-              .map((opt) => ({ text: opt, votes: 0 })),
+              .map((opt) => ({ text: opt, votes: [] })),
           }
         : null;
 
     try {
-      const res = await axios.post(
-        "http://localhost:3000/post",
-        {
-          caption,
-          images,
-          category,
-          location,
-          song,
-          poll,
-          driveLink: category === "event" ? driveLink : "",
-        },
-        { withCredentials: true }
-      );
+      const formData = new FormData();
+      formData.append("caption", caption);
+      formData.append("category", category);
+      formData.append("location", location);
+      formData.append("song", song);
+      formData.append("poll", JSON.stringify(poll));
+      formData.append("driveLink", category === "event" ? driveLink : "");
+      imageFiles.forEach((file) => formData.append("images", file));
+      const res = await axios.post("http://localhost:3000/post", formData, { withCredentials: true });
       setPost(res.data);
       closeModal();
       showToast("Post created successfully!", "success");

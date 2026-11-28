@@ -54,6 +54,16 @@ function AdminPosts() {
       });
   };
 
+  const handlePostDelete = (post) => {
+    if (!window.confirm(`Permanently remove the post by ${post.authorName || 'this user'}?`)) return;
+    axios.delete(`http://localhost:3000/post/${post._id}`, { withCredentials: true })
+      .then(() => {
+        setPosts((list) => list.filter((item) => item._id !== post._id));
+        showToast('Post removed', 'success');
+      })
+      .catch((err) => showToast(getErrorMessage(err), 'error'));
+  };
+
   const openWarningModal = (authorId, authorName) => {
     setWarningTarget({ id: authorId, name: authorName });
     setWarningReason('');
@@ -131,6 +141,8 @@ function AdminPosts() {
                       🚩 Flagged
                     </span>
                   )}
+                  {!!post.reports?.length && <span className="flag-badge" title={post.reports.map((report) => report.reason).join('\n')}>{post.reports.length} report{post.reports.length === 1 ? '' : 's'}</span>}
+                  {(post.flagged || post.reports?.length > 0) && <button type="button" className="btn-suspend" onClick={() => handlePostDelete(post)}>Remove Post</button>}
                   {post.archived && <span className="admin-archived-badge">Archived</span>}
 
                   <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
@@ -172,6 +184,7 @@ function AdminPosts() {
                   <p className="ig-caption">
                     <strong>{post.authorName}</strong> {post.caption}
                   </p>
+                  {!!post.reports?.length && <div className="admin-report-list"><strong>Open reports</strong>{post.reports.map((report) => <p key={report._id}>{report.reason}</p>)}</div>}
 
                   <p className="ig-timestamp">
                     {new Date(post.createdAt).toLocaleDateString('en-US', {

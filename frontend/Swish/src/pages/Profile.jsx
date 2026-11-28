@@ -21,6 +21,7 @@ const ShowProfile = () => {
   const [year, setYear] = useState('');
   const [bio, setBio] = useState('');
   const [profilePhoto, setProfilePhoto] = useState('');
+  const [profilePhotoFile, setProfilePhotoFile] = useState(null);
 
   // Stats & Relationship state
   const [followerCount, setFollowerCount] = useState(0);
@@ -198,6 +199,7 @@ const ShowProfile = () => {
     setYear(profile.year ? String(profile.year) : '');
     setBio(profile.bio || '');
     setProfilePhoto(profile.profilePhoto || '');
+    setProfilePhotoFile(null);
     setShowEditModal(true);
   };
 
@@ -206,6 +208,11 @@ const ShowProfile = () => {
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+      showToast('Choose a JPEG, PNG, GIF, or WebP image.', 'error');
+      e.target.value = '';
+      return;
+    }
     if (file.size > 1024 * 1024) {
       showToast('Please choose an image smaller than 1MB', 'error');
       e.target.value = '';
@@ -214,6 +221,7 @@ const ShowProfile = () => {
     const reader = new FileReader();
     reader.onloadend = () => {
       setProfilePhoto(reader.result);
+      setProfilePhotoFile(file);
       e.target.value = '';
     };
     reader.readAsDataURL(file);
@@ -223,9 +231,12 @@ const ShowProfile = () => {
     e.preventDefault();
     if (!profile) return;
 
-    const updates = { fullname: fullName, bio, profilePhoto };
-    if (profile.role === 'Student') updates.year = year;
-    if (profile.role === 'Faculty') updates.department = department;
+    const updates = new FormData();
+    updates.append('fullname', fullName);
+    updates.append('bio', bio);
+    if (profilePhotoFile) updates.append('profilePhoto', profilePhotoFile);
+    if (profile.role === 'Student') updates.append('year', year);
+    if (profile.role === 'Faculty') updates.append('department', department);
 
     try {
       await axios.patch('http://localhost:3000/profile/update', updates, { withCredentials: true });

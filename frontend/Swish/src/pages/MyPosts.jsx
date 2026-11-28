@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import SavePostButton from '../components/SavePostButton';
 
 const MyPosts = () => {
   const nav = useNavigate();
@@ -16,6 +17,7 @@ const MyPosts = () => {
 
   const [likedPosts, setLikedPosts] = useState({});
   const [likeCounts, setLikeCounts] = useState({});
+  const [savedPostIds, setSavedPostIds] = useState([]);
 
   const [commentsByPost, setCommentsByPost] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
@@ -31,7 +33,8 @@ const MyPosts = () => {
         if (!isMounted) return;
         profileData = profileRes.data;
         setProfile(profileRes.data);
-        return axios.get('http://localhost:3000/post', { withCredentials: true });
+        setSavedPostIds((profileRes.data.savedPostIds || []).map(String));
+        return axios.get(`http://localhost:3000/users/${profileRes.data._id}/posts`, { withCredentials: true });
       })
       .then((postsRes) => {
         if (!isMounted || !postsRes) return;
@@ -299,6 +302,7 @@ const MyPosts = () => {
                       <span className="ig-action-count">{comments.length}</span>
                     )}
                   </button>
+                  <SavePostButton postId={post._id} initialSaved={savedPostIds.includes(String(post._id))} onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))} onError={(err) => showToast(getErrorMessage(err), 'error')} />
                 </div>
 
                 {likeCount > 0 && (

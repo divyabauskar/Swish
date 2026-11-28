@@ -5,6 +5,9 @@ let cors = require("cors");
 let cookieParser = require("cookie-parser");
 let bcrypt = require("bcryptjs");
 let jwt = require("jsonwebtoken");
+let crypto = require("crypto");
+let nodemailer = require("nodemailer");
+let multer = require("multer");
 let { ObjectId } = require("mongodb");
 let {
   connectDB,
@@ -14,6 +17,7 @@ let {
   getNotifCollec,
   getCampusChatCollec,
   getConfessionCollec,
+  getReportCollec,
 } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -24,19 +28,62 @@ const digestDataAccess = require("./services/digest/dataAccess");
 
 let app = express();
 let SECRET = process.env.JWT_SECRET;
+const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+if (!SECRET || SECRET.length < 32) throw new Error("JWT_SECRET must be configured with at least 32 characters");
 
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+function campusDomains() {
+  return (process.env.CAMPUS_EMAIL_DOMAINS || "").split(",").map((domain) => domain.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
+}
+
+function isCampusEmail(email) {
+  const domain = email.split("@").pop();
+  return campusDomains().includes(domain);
+}
+
+function smtpTransport() {
+  const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env;
+  const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !process.env.SMTP_FROM) return null;
+  return nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: process.env.SMTP_SECURE === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
+}
+
+function hashVerificationCode(code) {
+  if (!SECRET) throw new Error("JWT_SECRET is not configured");
+  return crypto.createHmac("sha256", SECRET).update(code).digest("hex");
+}
+
+async function emailVerificationCode(email, code) {
+  const transport = smtpTransport();
+  if (!transport) throw new Error("Email verification is not configured");
+  await transport.sendMail({
+    from: process.env.SMTP_FROM,
+    to: email,
+    subject: "Verify your Swish campus account",
+    text: `Your Swish verification code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`,
+  });
+}
+
+app.use(express.json({ limit: "30mb" }));
+app.use(express.urlencoded({ limit: "30mb", extended: true }));
 app.use(cookieParser());
-app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true, exposedHeaders: ["X-Has-More"] }));
 
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: "http://localhost:5173",
+    origin: FRONTEND_ORIGIN,
     credentials: true,
   },
 });
+
+const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const createImageUpload = (maxBytes, maxFiles) => multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxBytes, files: maxFiles },
+  fileFilter: (_req, file, callback) => callback(allowedImageTypes.has(file.mimetype) ? null : Object.assign(new Error("Only JPEG, PNG, GIF, and WebP images are accepted."), { status: 400 }), allowedImageTypes.has(file.mimetype)),
+});
+const postImageUpload = createImageUpload(2 * 1024 * 1024, 10);
+const profileImageUpload = createImageUpload(1024 * 1024, 1);
 
 // Socket.IO JWT cookie authentication
 io.use((socket, next) => {
@@ -49,10 +96,16 @@ io.use((socket, next) => {
 
     if (!token) return next(new Error("Authentication error"));
 
-    jwt.verify(token, SECRET, (err, decoded) => {
-      if (err) return next(new Error("Authentication error"));
-      socket.user = decoded;
-      next();
+    jwt.verify(token, SECRET, async (err, decoded) => {
+      if (err || !ObjectId.isValid(decoded?.id)) return next(new Error("Authentication error"));
+      try {
+        const user = await getUserCollec().findOne({ _id: new ObjectId(decoded.id) }, { projection: { role: 1, accountStatus: 1, emailVerified: 1 } });
+        if (!user || user.emailVerified !== true || user.accountStatus === "suspended" || user.accountStatus === "pending") return next(new Error("Account is not allowed to connect"));
+        socket.user = { id: decoded.id, role: user.role };
+        next();
+      } catch {
+        next(new Error("Authentication error"));
+      }
     });
   } catch (err) {
     next(new Error("Authentication error"));
@@ -166,15 +219,22 @@ io.on("connection", (socket) => {
   });
 });
 
-function auth(req, res, next) {
-  let token = req.cookies.token;
+async function auth(req, res, next) {
+  const token = req.cookies.token;
   if (!token) return res.status(401).send("Not logged in");
-
-  jwt.verify(token, SECRET, (err, decoded) => {
-    if (err) return res.status(401).send("Invalid token");
-    req.user = decoded;
+  try {
+    const decoded = jwt.verify(token, SECRET);
+    if (!ObjectId.isValid(decoded.id)) return res.status(401).send("Invalid token");
+    const user = await getUserCollec().findOne({ _id: new ObjectId(decoded.id) }, { projection: { role: 1, accountStatus: 1, emailVerified: 1 } });
+    if (!user) return res.status(401).send("Account not found");
+    if (user.emailVerified !== true) return res.status(403).send("Verify your campus email before using Swish.");
+    if (user.accountStatus === "suspended") return res.status(403).send("Your account has been suspended");
+    if (user.accountStatus === "pending") return res.status(403).send("Your account is pending approval");
+    req.user = { ...decoded, role: user.role };
     next();
-  });
+  } catch (err) {
+    return res.status(401).send("Invalid or expired session");
+  }
 }
 
 function requireAdmin(req, res, next) {
@@ -191,6 +251,27 @@ function requireFacultyOrAdmin(req, res, next) {
   next();
 }
 
+function validateImageDataUrl(value, maxBytes) {
+  if (typeof value !== "string") return false;
+  const match = value.match(/^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/i);
+  if (!match) return false;
+  const encoded = match[2];
+  if (encoded.length > Math.ceil(maxBytes * 4 / 3) + 4) return false;
+  const bytes = Buffer.from(encoded, "base64");
+  if (!bytes.length || bytes.length > maxBytes || bytes.toString("base64") !== encoded) return false;
+  const type = match[1].toLowerCase();
+  if (type === "jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (type === "png") return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (type === "gif") return bytes.subarray(0, 6).toString("ascii").match(/^GIF8[79]a$/) !== null;
+  return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+}
+
+function imageFileToDataUrl(file, maxBytes) {
+  if (!file || !allowedImageTypes.has(file.mimetype) || !file.buffer || file.buffer.length > maxBytes) return null;
+  const value = `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
+  return validateImageDataUrl(value, maxBytes) ? value : null;
+}
+
 async function canViewUserPosts(viewerId, author) {
   if (!author?.isPrivate || String(viewerId) === String(author._id)) return true;
   const follow = await getFollowCollec().findOne({
@@ -199,6 +280,12 @@ async function canViewUserPosts(viewerId, author) {
     status: "accepted",
   });
   return Boolean(follow);
+}
+
+async function canViewPost(viewerId, post) {
+  if (!post?.authorId || !ObjectId.isValid(post.authorId)) return true;
+  const author = await getUserCollec().findOne({ _id: new ObjectId(post.authorId) }, { projection: { isPrivate: 1 } });
+  return !author || canViewUserPosts(viewerId, { ...author, _id: new ObjectId(post.authorId) });
 }
 
 async function filterPostsForViewer(posts, viewerId) {
@@ -243,12 +330,92 @@ app.post("/confessions", auth, async (req, res) => {
 app.post("/register", async (req, res) => {
   try {
     const userCollec = getUserCollec();
-    req.body.password = bcrypt.hashSync(req.body.password, 10);
-    req.body.accountStatus = req.body.role === "Faculty" ? "pending" : "active";
-    await userCollec.insertOne(req.body);
-    res.send("Signup successful");
+    const { fullname, email, password, role, studentId, year, department } = req.body || {};
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (!fullname?.trim() || !/^\S+@\S+\.\S+$/.test(normalizedEmail) || typeof password !== "string" || password.length < 8) {
+      return res.status(400).send("Enter your name, a valid campus email, and a password with at least 8 characters.");
+    }
+    if (!['Student', 'Faculty'].includes(role)) return res.status(400).send("Registration is available for students and faculty only.");
+    if (!campusDomains().length) return res.status(503).send("Campus registration is not configured. Ask an administrator to set CAMPUS_EMAIL_DOMAINS.");
+    if (!isCampusEmail(normalizedEmail)) return res.status(403).send("Use an email address from your campus domain.");
+    if (!smtpTransport()) return res.status(503).send("Email verification is not configured. Ask an administrator to configure SMTP.");
+    if (!department?.trim()) return res.status(400).send("Select your department.");
+    if (role === "Student" && (!studentId?.trim() || !["1", "2", "3", "4"].includes(String(year)))) {
+      return res.status(400).send("Students must provide a college ID and year.");
+    }
+    const existingUser = await userCollec.findOne({ email: normalizedEmail });
+    if (existingUser) return res.status(409).send(existingUser.emailVerified ? "An account with this email already exists." : "This email already has a pending verification. Use the resend code option.");
+
+    const verificationCode = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+
+    const user = {
+      fullname: fullname.trim().slice(0, 100), email: normalizedEmail,
+      password: bcrypt.hashSync(password, 12), role,
+      department: department.trim().slice(0, 100),
+      accountStatus: role === "Faculty" ? "pending" : "active",
+      emailVerified: false,
+      verificationCodeHash: hashVerificationCode(verificationCode),
+      verificationExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      verificationAttempts: 0,
+      verificationLastSentAt: new Date(),
+      ...(role === "Student" ? { studentId: studentId.trim().slice(0, 50), year: String(year) } : {}),
+      createdAt: new Date(),
+    };
+    const insert = await userCollec.insertOne(user);
+    try {
+      await emailVerificationCode(normalizedEmail, verificationCode);
+    } catch (mailError) {
+      await userCollec.deleteOne({ _id: insert.insertedId });
+      console.error("Verification email could not be sent:", mailError.message);
+      return res.status(503).send("Could not send the verification email. Check the mail settings and try again.");
+    }
+    res.status(201).send("A 6-digit verification code was sent to your campus email.");
   } catch (err) {
-    res.status(500).send(err.message);
+    if (err.code === 11000) return res.status(409).send("An account with this email already exists.");
+    res.status(500).send("Could not create the account.");
+  }
+});
+
+app.post("/verify-email", async (req, res) => {
+  try {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!campusDomains().length || !isCampusEmail(email)) return res.status(403).send("Use an email address from your campus domain.");
+    if (!/^\d{6}$/.test(code)) return res.status(400).send("Enter the 6-digit code from your email.");
+    const userCollec = getUserCollec();
+    const user = await userCollec.findOne({ email, emailVerified: { $ne: true } });
+    if (!user || !user.verificationCodeHash || !user.verificationExpiresAt || user.verificationExpiresAt < new Date() || (user.verificationAttempts || 0) >= 5) {
+      return res.status(400).send("This code is invalid or expired. Request a new code.");
+    }
+    const supplied = Buffer.from(hashVerificationCode(code), "hex");
+    const stored = Buffer.from(user.verificationCodeHash, "hex");
+    if (supplied.length !== stored.length || !crypto.timingSafeEqual(supplied, stored)) {
+      await userCollec.updateOne({ _id: user._id }, { $inc: { verificationAttempts: 1 } });
+      return res.status(400).send("Incorrect verification code.");
+    }
+    await userCollec.updateOne({ _id: user._id }, { $set: { emailVerified: true, emailVerifiedAt: new Date() }, $unset: { verificationCodeHash: "", verificationExpiresAt: "", verificationAttempts: "", verificationLastSentAt: "" } });
+    res.send(user.role === "Faculty" ? "Email verified. Your account is now waiting for administrator approval." : "Email verified. You can now log in.");
+  } catch {
+    res.status(500).send("Could not verify the email address.");
+  }
+});
+
+app.post("/resend-verification", async (req, res) => {
+  try {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    if (!isCampusEmail(email) || !smtpTransport()) return res.send("If the account needs verification, a code will be sent.");
+    const userCollec = getUserCollec();
+    const user = await userCollec.findOne({ email, emailVerified: { $ne: true } });
+    if (!user) return res.send("If the account needs verification, a code will be sent.");
+    if (user.verificationLastSentAt && Date.now() - new Date(user.verificationLastSentAt).getTime() < 60_000) {
+      return res.send("Please wait one minute before requesting another code.");
+    }
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+    await emailVerificationCode(email, code);
+    await userCollec.updateOne({ _id: user._id }, { $set: { verificationCodeHash: hashVerificationCode(code), verificationExpiresAt: new Date(Date.now() + 10 * 60 * 1000), verificationAttempts: 0, verificationLastSentAt: new Date() } });
+    res.send("A new verification code was sent if the account is registered.");
+  } catch {
+    res.status(503).send("Could not send a verification code. Try again later.");
   }
 });
 
@@ -256,12 +423,15 @@ app.post("/login", async (req, res) => {
   try {
     const userCollec = getUserCollec();
     let { email, password } = req.body;
+    email = typeof email === "string" ? email.trim().toLowerCase() : "";
 
     let obj = await userCollec.findOne({ email });
     if (!obj) return res.status(400).send("User not found");
 
     let ok = bcrypt.compareSync(password, obj.password);
     if (!ok) return res.status(400).send("Password incorrect");
+
+    if (obj.emailVerified !== true) return res.status(403).send("Verify your campus email before logging in.");
 
     if (obj.role === "Faculty" && obj.accountStatus === "pending") {
       return res.status(403).send("Your account is pending admin approval");
@@ -272,7 +442,8 @@ app.post("/login", async (req, res) => {
     }
 
     let token = jwt.sign({ id: obj._id, role: obj.role }, SECRET, { expiresIn: "1d" });
-    res.cookie("token", token, { httpOnly: true, maxAge: 24 * 60 * 60 * 1000 });
+    const isProduction = process.env.NODE_ENV === "production";
+    res.cookie("token", token, { httpOnly: true, secure: isProduction, sameSite: isProduction ? "none" : "lax", maxAge: 24 * 60 * 60 * 1000 });
 
     res.send({ message: "Login Successful", role: obj.role });
   } catch (err) {
@@ -349,8 +520,6 @@ app.get("/profile/:userId", auth, async (req, res) => {
     const user = await userCollec.findOne({ _id: targetId }, { projection: { password: 0 } });
     if (!user) return res.status(404).send("User not found");
 
-    const postCount = await postCollec.countDocuments({ authorId: targetId, archived: { $ne: true } });
-
     let relationshipStatus = "none";
     if (req.user.id === req.params.userId) {
       relationshipStatus = "self";
@@ -371,6 +540,10 @@ app.get("/profile/:userId", auth, async (req, res) => {
         if (reverseDoc) relationshipStatus = "follow_back";
       }
     }
+
+    const postCount = user.isPrivate && !["self", "following"].includes(relationshipStatus)
+      ? 0
+      : await postCollec.countDocuments({ authorId: targetId, archived: { $ne: true } });
 
     res.send({ ...user, followerCount, followingCount, following: followingCount, followers: followerCount, postCount, relationshipStatus });
   } catch (err) {
@@ -500,13 +673,18 @@ app.patch("/admin/promote/:id", auth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch("/profile/update", auth, async (req, res) => {
+app.patch("/profile/update", auth, profileImageUpload.single("profilePhoto"), async (req, res) => {
   try {
     const userCollec = getUserCollec();
     let _id = new ObjectId(req.user.id);
 
     let allowedUpdates = {};
-    if (req.body.profilePhoto) allowedUpdates.profilePhoto = req.body.profilePhoto;
+    if (req.file) {
+      const photo = imageFileToDataUrl(req.file, 1024 * 1024);
+      if (!photo) return res.status(400).send("Profile photo content is not a valid JPEG, PNG, GIF, or WebP image.");
+      allowedUpdates.profilePhoto = photo;
+    }
+    if (req.body.profilePhoto) return res.status(400).send("Upload profile photos as a file.");
     if (req.body.fullname) allowedUpdates.fullname = req.body.fullname;
     if (req.body.bio !== undefined) allowedUpdates.bio = req.body.bio;
     if (req.body.department) allowedUpdates.department = req.body.department;
@@ -519,7 +697,7 @@ app.patch("/profile/update", auth, async (req, res) => {
   }
 });
 
-app.post(["/createPost", "/post"], auth, async (req, res) => {
+app.post(["/createPost", "/post"], auth, postImageUpload.array("images", 10), async (req, res) => {
   try {
     const postCollec = getPostCollec();
     const userCollec = getUserCollec();
@@ -531,8 +709,29 @@ app.post(["/createPost", "/post"], auth, async (req, res) => {
     const authorObjectId = new ObjectId(req.user.id);
     const authorUser = await userCollec.findOne({ _id: authorObjectId });
 
-    const caption = req.body.caption?.trim() || "";
-    const title = req.body.title?.trim() || "";
+    const caption = typeof req.body.caption === "string" ? req.body.caption.trim().slice(0, 2200) : "";
+    const title = typeof req.body.title === "string" ? req.body.title.trim().slice(0, 120) : "";
+    const images = req.files?.length
+      ? req.files.map((file) => imageFileToDataUrl(file, 2 * 1024 * 1024))
+      : (req.body.images ?? (req.body.image ? [req.body.image] : []));
+    if (!Array.isArray(images) || images.length > 10) return res.status(400).send("Posts may contain up to 10 images.");
+    if (images.some((image) => !image || !validateImageDataUrl(image, 2 * 1024 * 1024))) {
+      return res.status(400).send("Every post image must be a valid JPEG, PNG, GIF, or WebP image up to 2 MB.");
+    }
+    let poll = null;
+    let submittedPoll = req.body.poll;
+    if (typeof submittedPoll === "string") {
+      try { submittedPoll = JSON.parse(submittedPoll); } catch { return res.status(400).send("Poll data is invalid."); }
+    }
+    if (submittedPoll != null && submittedPoll !== "") {
+      const question = typeof submittedPoll.question === "string" ? submittedPoll.question.trim().slice(0, 240) : "";
+      const options = Array.isArray(submittedPoll.options) ? submittedPoll.options : [];
+      if (!question || options.length < 2 || options.length > 6 || options.some((option) => typeof option?.text !== "string" || !option.text.trim())) {
+        return res.status(400).send("Polls need a question and 2 to 6 non-empty options.");
+      }
+      poll = { question, options: options.map((option) => ({ text: option.text.trim().slice(0, 120), votes: [] })) };
+    }
+    if (req.body.category === "event" && !poll) return res.status(400).send("Event posts require a poll.");
 
     if (!caption && !req.body.images?.length && !req.body.image) {
       return res.status(400).send("Post must contain text or at least one image.");
@@ -544,9 +743,9 @@ app.post(["/createPost", "/post"], auth, async (req, res) => {
       category: req.body.category || "general",
       location: req.body.location || "",
       driveLink: req.body.driveLink || "",
-      images: req.body.images || (req.body.image ? [req.body.image] : []),
+      images,
       song: req.body.song || "",
-      poll: req.body.poll || null,
+      poll,
       archived: false,
       flagged: false,
       authorId: authorObjectId,
@@ -567,8 +766,16 @@ app.post(["/createPost", "/post"], auth, async (req, res) => {
 app.get(["/getPosts", "/post"], auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
-    const posts = await postCollec.find({ archived: { $ne: true } }).sort({ createdAt: -1 }).toArray();
-    res.send(await filterPostsForViewer(posts, req.user.id));
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    const parsedPage = Number.parseInt(req.query.page, 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 50) : 30;
+    const page = Number.isFinite(parsedPage) ? Math.max(parsedPage, 0) : 0;
+    // Polls are collected in Events. Exclude them before pagination so they do
+    // not take up feed slots that would otherwise contain regular campus posts.
+    const fetchedPosts = await postCollec.find({ archived: { $ne: true }, poll: null }).sort({ createdAt: -1, _id: -1 }).skip(page * limit).limit(limit + 1).toArray();
+    const hasMore = fetchedPosts.length > limit;
+    res.set("X-Has-More", String(hasMore));
+    res.send(await filterPostsForViewer(fetchedPosts.slice(0, limit), req.user.id));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1015,7 +1222,6 @@ app.delete(["/deletePost/:id", "/post/:id"], auth, async (req, res) => {
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
-
     const isAuthor = post.authorId?.toString() === req.user.id;
     const isAdmin = req.user.role === "Admin";
     if (!isAuthor && !isAdmin) {
@@ -1023,6 +1229,7 @@ app.delete(["/deletePost/:id", "/post/:id"], auth, async (req, res) => {
     }
 
     await postCollec.deleteOne({ _id: postId });
+    if (isAdmin) await getReportCollec().deleteMany({ postId });
     try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Post deleted successfully");
   } catch (err) {
@@ -1059,6 +1266,7 @@ app.patch("/post/:id/like", auth, async (req, res) => {
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
 
     const unlikeResult = await postCollec.findOneAndUpdate(
       { _id: postId, likes: userId },
@@ -1119,6 +1327,27 @@ app.patch("/post/:id/like", auth, async (req, res) => {
   }
 });
 
+app.patch("/post/:id/save", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).send("Invalid post ID");
+    const postId = new ObjectId(req.params.id);
+    const post = await getPostCollec().findOne({ _id: postId });
+    if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to save its posts.");
+    const userId = new ObjectId(req.user.id);
+    const user = await getUserCollec().findOne({ _id: userId }, { projection: { savedPostIds: 1 } });
+    const wasSaved = (user?.savedPostIds || []).some((id) => String(id) === String(postId));
+    if (wasSaved) {
+      await getUserCollec().updateOne({ _id: userId }, { $pull: { savedPostIds: { $in: [postId, postId.toString()] } } });
+    } else {
+      await getUserCollec().updateOne({ _id: userId }, { $addToSet: { savedPostIds: postId } });
+    }
+    res.send({ saved: !wasSaved });
+  } catch {
+    res.status(500).send("Could not update the saved post.");
+  }
+});
+
 app.post("/post/:id/comment", auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
@@ -1131,6 +1360,7 @@ app.post("/post/:id/comment", auth, async (req, res) => {
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
 
     const authorUser = await userCollec.findOne({ _id: new ObjectId(req.user.id) });
 
@@ -1173,6 +1403,7 @@ app.delete("/post/:postId/comment/:commentId", auth, async (req, res) => {
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
 
     const comment = (post.comments || []).find((c) => c._id?.toString() === req.params.commentId);
     if (!comment) return res.status(404).send("Comment not found");
@@ -1196,10 +1427,34 @@ app.get("/admin/posts", auth, requireAdmin, async (req, res) => {
   try {
     const postCollec = getPostCollec();
     let posts = await postCollec.find({}).sort({ createdAt: -1 }).toArray();
+    const reports = await getReportCollec().find({ postId: { $in: posts.map((post) => post._id) }, status: "open" }).sort({ createdAt: -1 }).toArray();
+    const reportsByPost = new Map();
+    reports.forEach((report) => {
+      const key = String(report.postId);
+      reportsByPost.set(key, [...(reportsByPost.get(key) || []), report]);
+    });
+    posts = posts.map((post) => ({ ...post, reports: reportsByPost.get(String(post._id)) || [] }));
     posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
     res.send(posts);
   } catch (err) {
     res.status(500).send(err.message);
+  }
+});
+
+app.post("/post/:id/report", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).send("Invalid post ID");
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+    if (reason.length < 5) return res.status(400).send("Please provide at least 5 characters describing the issue.");
+    const postId = new ObjectId(req.params.id);
+    const post = await getPostCollec().findOne({ _id: postId });
+    if (!post) return res.status(404).send("Post not found");
+    if (String(post.authorId) === req.user.id) return res.status(400).send("You cannot report your own post.");
+    await getReportCollec().insertOne({ postId, reporterId: new ObjectId(req.user.id), reason, status: "open", createdAt: new Date() });
+    res.status(201).send({ message: "Report sent to administrators for review." });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).send("You have already reported this post.");
+    res.status(500).send("Could not submit the report.");
   }
 });
 
@@ -1212,6 +1467,7 @@ app.patch("/post/:id/vote", auth, async (req, res) => {
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
     if (!post.poll || !post.poll.options) return res.status(400).send("This post has no poll");
     if (optionIndex < 0 || optionIndex >= post.poll.options.length) {
       return res.status(400).send("Invalid option index");
@@ -1772,6 +2028,15 @@ app.get("/campus-chat/history", auth, async (req, res) => {
   } catch (err) {
     res.status(500).send(err.message);
   }
+});
+
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof multer.MulterError) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    return res.status(status).send(err.code === "LIMIT_FILE_SIZE" ? "Image is larger than the upload limit." : "Too many uploaded files.");
+  }
+  return res.status(err.status || 500).send(err.status ? err.message : "Request could not be processed.");
 });
 
 connectDB()

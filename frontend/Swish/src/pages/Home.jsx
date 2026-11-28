@@ -5,6 +5,7 @@ import Navbar from '../components/Navbar';
 import BottomNav from '../components/BottomNav';
 import CampusPulseCard from '../components/CampusPulseCard';
 import CampusPulseModal from '../components/CampusPulseModal';
+import SavePostButton from '../components/SavePostButton';
 import { getPreviewDigestFromUrl } from '../components/digestPreviewFixtures';
 import '../components/Layout.css';
 import './MyPosts.css';
@@ -20,9 +21,13 @@ function Home() {
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [feedPage, setFeedPage] = useState(0);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
 
   const [likedPosts, setLikedPosts] = useState({});
   const [likeCounts, setLikeCounts] = useState({});
+  const [savedPostIds, setSavedPostIds] = useState([]);
 
   const [commentsByPost, setCommentsByPost] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
@@ -52,7 +57,8 @@ function Home() {
         if (!isMounted) return;
         profileData = profileRes.data;
         setProfile(profileRes.data);
-        return axios.get('http://localhost:3000/post', { withCredentials: true });
+        setSavedPostIds((profileRes.data.savedPostIds || []).map(String));
+        return axios.get('http://localhost:3000/post', { params: { limit: 30, page: 0 }, withCredentials: true });
       })
       .then((postsRes) => {
         if (!isMounted || !postsRes) return;
@@ -73,6 +79,7 @@ function Home() {
         setLikeCounts(initialCounts);
         setCommentsByPost(initialComments);
         setPosts(postsRes.data);
+        setHasMorePosts(postsRes.headers['x-has-more'] === 'true');
       })
       .catch((err) => console.error('Error loading feed:', err))
       .finally(() => {
@@ -222,14 +229,17 @@ function Home() {
     }
 
     setSubmittingFlag(true);
-    const url = flagTarget.type === 'post'
-      ? `http://localhost:3000/post/${flagTarget.postId}/flag`
-      : `http://localhost:3000/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
+    const isUserReport = flagTarget.type === 'post' && !canModerate;
+    const url = isUserReport
+      ? `http://localhost:3000/post/${flagTarget.postId}/report`
+      : flagTarget.type === 'post'
+        ? `http://localhost:3000/post/${flagTarget.postId}/flag`
+        : `http://localhost:3000/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
 
-    axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true })
+    (isUserReport ? axios.post(url, { reason: flagReason.trim() }, { withCredentials: true }) : axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true }))
       .then(() => {
-        showToast(`${flagTarget.type === 'post' ? 'Post' : 'Comment'} flagged`, 'success');
-        if (flagTarget.type === 'post') {
+        showToast(isUserReport ? 'Report sent to administrators' : `${flagTarget.type === 'post' ? 'Post' : 'Comment'} flagged`, 'success');
+        if (flagTarget.type === 'post' && !isUserReport) {
           setPosts((prev) =>
             prev.map((p) =>
               p._id === flagTarget.postId
@@ -254,6 +264,25 @@ function Home() {
   };
 
   const visiblePosts = posts.filter((p) => !p.archived && !p.poll);
+
+  const loadMorePosts = async () => {
+    if (loadingMorePosts || !hasMorePosts) return;
+    setLoadingMorePosts(true);
+    const nextPage = feedPage + 1;
+    try {
+      const { data, headers } = await axios.get('http://localhost:3000/post', { params: { limit: 30, page: nextPage }, withCredentials: true });
+      setPosts((current) => [...current, ...data]);
+      setLikedPosts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, (post.likes || []).some((id) => String(id) === String(profile?._id))])) }));
+      setLikeCounts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])) }));
+      setCommentsByPost((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.comments || []])) }));
+      setFeedPage(nextPage);
+      setHasMorePosts(headers['x-has-more'] === 'true');
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+    } finally {
+      setLoadingMorePosts(false);
+    }
+  };
 
   return (
     <div className="page-wrapper" onClick={() => setOpenMenuId(null)}>
@@ -328,11 +357,12 @@ function Home() {
 
                     {post.flagged && <span className="flag-badge">🚩 Flagged</span>}
 
-                    {canModerate && (
+                    {profile && (
                       <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className="ig-menu-dots"
+                          aria-label={canModerate ? "Post moderation options" : "Report post"}
                           onClick={() => setOpenMenuId(openMenuId === post._id ? null : post._id)}
                         >
                           ⋯
@@ -343,7 +373,7 @@ function Home() {
                               type="button"
                               onClick={() => openFlagModal('post', post._id, null, post.authorName)}
                             >
-                              🚩 Flag Post
+                              {canModerate ? '🚩 Flag Post' : '⚑ Report Post'}
                             </button>
                           </div>
                         )}
@@ -363,6 +393,7 @@ function Home() {
                     <button
                       type="button"
                       className={`ig-action-btn ig-like-btn ${isLiked ? 'liked' : ''}`}
+                      aria-label={isLiked ? 'Unlike post' : 'Like post'}
                       onClick={() => handleLikeToggle(post._id)}
                     >
                       <span>{isLiked ? '❤️' : '🤍'}</span>
@@ -372,6 +403,7 @@ function Home() {
                     <button
                       type="button"
                       className="ig-action-btn ig-comment-btn"
+                      aria-label="View comments"
                       onClick={() => toggleExpandComments(post._id)}
                     >
                       <span>💬</span>
@@ -379,6 +411,13 @@ function Home() {
                         <span className="ig-action-count">{comments.length}</span>
                       )}
                     </button>
+
+                    <SavePostButton
+                      postId={post._id}
+                      initialSaved={savedPostIds.includes(String(post._id))}
+                      onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))}
+                      onError={(err) => showToast(getErrorMessage(err), 'error')}
+                    />
                   </div>
 
                   {likeCount > 0 && (
@@ -526,6 +565,7 @@ function Home() {
                       <input
                         type="text"
                         className="ig-comment-input"
+                        aria-label={`Write a comment on ${post.authorName || 'this post'}'s post`}
                         placeholder="Add a comment..."
                         value={draft}
                         onChange={(e) => handleCommentDraftChange(post._id, e.target.value)}
@@ -546,25 +586,27 @@ function Home() {
               );
             })}
         </div>
+        {hasMorePosts && <button className="load-more-posts" onClick={loadMorePosts} disabled={loadingMorePosts}>{loadingMorePosts ? 'Loading…' : 'Load more posts'}</button>}
       </div>
 
       {flagTarget && (
         <div className="modal-overlay" onClick={closeFlagModal}>
           <div className="warning-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Flag {flagTarget.type === 'post' ? 'Post' : 'Comment'}</h3>
+            <h3>{flagTarget.type === 'post' && !canModerate ? 'Report Post' : `Flag ${flagTarget.type === 'post' ? 'Post' : 'Comment'}`}</h3>
             <p className="warning-modal-subtitle">
               By <strong>{flagTarget.label}</strong> — explain why this {flagTarget.type} violates college rules.
             </p>
             <form onSubmit={handleSubmitFlag}>
               <textarea
-                placeholder="Write the reason for flagging..."
+                aria-label="Reason for report or flag"
+                placeholder={flagTarget.type === 'post' && !canModerate ? 'Describe the issue for administrators...' : 'Write the reason for flagging...'}
                 value={flagReason}
                 onChange={(e) => setFlagReason(e.target.value)}
                 required
               />
               <div className="modal-actions">
                 <button type="submit" disabled={submittingFlag}>
-                  {submittingFlag ? 'Flagging...' : 'Flag'}
+                  {submittingFlag ? 'Sending...' : flagTarget.type === 'post' && !canModerate ? 'Send report' : 'Flag'}
                 </button>
                 <button type="button" onClick={closeFlagModal} disabled={submittingFlag}>
                   Cancel

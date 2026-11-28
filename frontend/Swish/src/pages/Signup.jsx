@@ -14,6 +14,8 @@ function Signup() {
     let [year, setYear] = useState("");
     let [department, setDepartment] = useState("");
     let [toast, setToast] = useState({ message: "", type: "" });
+    let [verificationPending, setVerificationPending] = useState(false);
+    let [verificationCode, setVerificationCode] = useState("");
     let nav = useNavigate();
 
     let showToast = (message, type = "success") => {
@@ -23,16 +25,25 @@ function Signup() {
 
     let handleSubmit = (event) => {
         event.preventDefault();
+        if (verificationPending) {
+            axios.post("http://localhost:3000/verify-email", { email: email.trim().toLowerCase(), code: verificationCode })
+                .then((res) => {
+                    showToast(res.data, "success");
+                    setTimeout(() => nav("/login"), 1200);
+                })
+                .catch((err) => showToast(getErrorMessage(err), "error"));
+            return;
+        }
         if (password !== confirmPassword) {
             showToast("Passwords do not match", "error");
             return;
         }
-        let obj = { fullname, email, studentId, password, role, year, department };
+        let obj = { fullname, email: email.trim().toLowerCase(), studentId, password, role, year, department };
         axios
             .post("http://localhost:3000/register", obj)
             .then((res) => {
-                showToast(res.data.message || "Registered successfully", "success");
-                setTimeout(() => nav("/login"), 800);
+                showToast(typeof res.data === "string" ? res.data : res.data.message || "Registered successfully", "success");
+                setVerificationPending(true);
             })
             .catch((err) => showToast(getErrorMessage(err), "error"));
     };
@@ -46,8 +57,10 @@ function Signup() {
             )}
 
             <form className="form-card" onSubmit={handleSubmit}>
-                <h2>Create Account</h2>
-                <p className="form-subtitle">Join your campus community</p>
+                <h2>{verificationPending ? "Verify your campus email" : "Create Account"}</h2>
+                <p className="form-subtitle">{verificationPending ? `Enter the 6-digit code sent to ${email}` : "Join your campus community"}</p>
+
+                {!verificationPending && <>
 
                 <label htmlFor="fullname">Full Name</label>
                 <input id="fullname" type="text" value={fullname}
@@ -73,7 +86,6 @@ function Signup() {
                 <select id="role" value={role} onChange={(e) => setRole(e.target.value)}>
                     <option value="Student">Student</option>
                     <option value="Faculty">Faculty</option>
-                    <option value="Admin">Admin</option>
                 </select>
 
                 {role === "Student" && (
@@ -98,7 +110,7 @@ function Signup() {
                 )}
 
                 <label htmlFor="password">Password</label>
-                <input id="password" type="password" value={password}
+                <input id="password" type="password" value={password} minLength={8}
                     onChange={(e) => setPassword(e.target.value)} required />
 
                 <label htmlFor="confirmPassword">Confirm Password</label>
@@ -106,6 +118,13 @@ function Signup() {
                     onChange={(e) => setConfirmPassword(e.target.value)} required />
 
                 <button type="submit">Sign Up</button>
+                </>}
+                {verificationPending && <>
+                    <label htmlFor="verificationCode">Verification code</label>
+                    <input id="verificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))} required />
+                    <button type="submit">Verify email</button>
+                    <button type="button" onClick={() => axios.post("http://localhost:3000/resend-verification", { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend code</button>
+                </>}
                 <p className="form-footer">
                     Already have an account? <a href="/login">Log in</a>
                 </p>

@@ -6,11 +6,14 @@ import BottomNav from '../components/BottomNav';
 import '../components/Layout.css';
 import './MyPosts.css';
 import './Explore.css';
+import SavePostButton from '../components/SavePostButton';
 
 function Explore() {
   const nav = useNavigate();
 
   const [profile, setProfile] = useState(null);
+  const [savedPostIds, setSavedPostIds] = useState([]);
+  const [saveError, setSaveError] = useState('');
   const [posts, setPosts] = useState([]);
   const [profiles, setProfiles] = useState([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
@@ -29,7 +32,7 @@ function Explore() {
   useEffect(() => {
     axios
       .get('http://localhost:3000/profile', { withCredentials: true })
-      .then((res) => setProfile(res.data))
+      .then((res) => { setProfile(res.data); setSavedPostIds((res.data.savedPostIds || []).map(String)); })
       .catch((err) => console.error('Error loading current user profile:', err));
   }, []);
 
@@ -242,6 +245,7 @@ function Explore() {
   return (
     <div className="page-wrapper">
       <BottomNav />
+      {saveError && <div className="global-toast" role="alert">{saveError}</div>}
 
       <div className="app-shell">
         <Navbar />
@@ -429,6 +433,7 @@ function Explore() {
                         <span className="ig-action-count">{comments.length}</span>
                       )}
                     </button>
+                    <SavePostButton postId={post._id} initialSaved={savedPostIds.includes(String(post._id))} onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))} onError={(err) => setSaveError(err.response?.data || 'Could not update saved posts.')} />
                   </div>
 
                   {likeCount > 0 && (
