@@ -6,13 +6,22 @@ let cookieParser = require("cookie-parser");
 let bcrypt = require("bcryptjs");
 let jwt = require("jsonwebtoken");
 let { ObjectId } = require("mongodb");
-let { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getConfessionCollec } = require("./config/db");
+let {
+  connectDB,
+  getUserCollec,
+  getPostCollec,
+  getFollowCollec,
+  getNotifCollec,
+  getCampusChatCollec,
+  getConfessionCollec,
+} = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
-const { invalidateLiveDigest } = require("./services/digest/revalidation");
 const digestRouter = require("./routes/digest");
+const { invalidateLiveDigest } = require("./services/digest/revalidation");
 const { startDigestScheduler } = require("./services/digest/scheduler");
 const digestDataAccess = require("./services/digest/dataAccess");
+
 let app = express();
 let SECRET = process.env.JWT_SECRET;
 
@@ -20,6 +29,142 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: "http://localhost:5173",
+    credentials: true,
+  },
+});
+
+// Socket.IO JWT cookie authentication
+io.use((socket, next) => {
+  try {
+    const cookieHeader = socket.handshake.headers.cookie || "";
+    const tokenCookie = cookieHeader
+      .split("; ")
+      .find((row) => row.startsWith("token="));
+    const token = tokenCookie ? tokenCookie.split("=")[1] : null;
+
+    if (!token) return next(new Error("Authentication error"));
+
+    jwt.verify(token, SECRET, (err, decoded) => {
+      if (err) return next(new Error("Authentication error"));
+      socket.user = decoded;
+      next();
+    });
+  } catch (err) {
+    next(new Error("Authentication error"));
+  }
+});
+
+// Socket.IO Campus Connect events
+io.on("connection", (socket) => {
+  const chatRoom = `campus-${socket.user.role || "Student"}`;
+  socket.join(chatRoom);
+  socket.on("campus_message", async (data) => {
+    try {
+      const text = data?.text?.trim() || "";
+      const image = data?.image || null;
+      if (!text && !image) return;
+
+      const userCollec = getUserCollec();
+      const campusChatCollec = getCampusChatCollec();
+
+      const senderUser = await userCollec.findOne({ _id: new ObjectId(socket.user.id) });
+      if (!senderUser) return;
+      if (senderUser.accountStatus === "suspended") {
+        socket.emit("chat_error", "Your account is suspended and cannot send messages");
+        return;
+      }
+
+      const newMessage = {
+        senderId: new ObjectId(socket.user.id),
+        senderName: senderUser.fullname || "Campus User",
+        senderPhoto: senderUser.profilePhoto || "",
+        senderRole: senderUser.role || "Student",
+        text,
+        image,
+        reactions: {},
+        createdAt: new Date(),
+      };
+
+      const result = await campusChatCollec.insertOne(newMessage);
+      io.to(chatRoom).emit("campus_message", { ...newMessage, _id: result.insertedId });
+    } catch (err) {
+      console.error("CampusConnect message error:", err);
+    }
+  });
+
+  socket.on("campus_message_edit", async ({ messageId, text }) => {
+    try {
+      const trimmed = text?.trim();
+      if (!trimmed || !ObjectId.isValid(messageId)) return;
+
+      const campusChatCollec = getCampusChatCollec();
+      const editedAt = new Date();
+
+      const res = await campusChatCollec.updateOne(
+        { _id: new ObjectId(messageId), senderId: new ObjectId(socket.user.id), unsent: { $ne: true } },
+        { $set: { text: trimmed, editedAt } }
+      );
+
+      if (res.modifiedCount > 0) {
+        io.to(chatRoom).emit("campus_message_updated", { messageId, text: trimmed, editedAt });
+      }
+    } catch (err) {
+      console.error("CampusConnect edit error:", err);
+    }
+  });
+
+  socket.on("campus_message_unsend", async ({ messageId }) => {
+    try {
+      if (!ObjectId.isValid(messageId)) return;
+
+      const campusChatCollec = getCampusChatCollec();
+      const res = await campusChatCollec.updateOne(
+        { _id: new ObjectId(messageId), senderId: new ObjectId(socket.user.id) },
+        { $set: { text: "", image: null, unsent: true } }
+      );
+
+      if (res.modifiedCount > 0) {
+        io.to(chatRoom).emit("campus_message_removed", { messageId });
+      }
+    } catch (err) {
+      console.error("CampusConnect unsend error:", err);
+    }
+  });
+
+  socket.on("campus_message_react", async ({ messageId, emoji }) => {
+    try {
+      if (!ObjectId.isValid(messageId) || !emoji) return;
+
+      const campusChatCollec = getCampusChatCollec();
+      const msg = await campusChatCollec.findOne({ _id: new ObjectId(messageId) });
+      if (!msg || msg.unsent) return;
+
+      const reactions = msg.reactions || {};
+      const currentUsers = reactions[emoji] || [];
+      const userIdStr = socket.user.id;
+
+      reactions[emoji] = currentUsers.includes(userIdStr)
+        ? currentUsers.filter((id) => id !== userIdStr)
+        : [...currentUsers, userIdStr];
+
+      if (reactions[emoji].length === 0) delete reactions[emoji];
+
+      await campusChatCollec.updateOne(
+        { _id: new ObjectId(messageId) },
+        { $set: { reactions } }
+      );
+
+      io.to(chatRoom).emit("campus_message_reactions", { messageId, reactions });
+    } catch (err) {
+      console.error("CampusConnect react error:", err);
+    }
+  });
+});
 
 function auth(req, res, next) {
   let token = req.cookies.token;
@@ -44,6 +189,28 @@ function requireFacultyOrAdmin(req, res, next) {
     return res.status(403).send("Faculty or Admin access only");
   }
   next();
+}
+
+async function canViewUserPosts(viewerId, author) {
+  if (!author?.isPrivate || String(viewerId) === String(author._id)) return true;
+  const follow = await getFollowCollec().findOne({
+    followerId: { $in: [new ObjectId(viewerId), String(viewerId)] },
+    followingId: { $in: [author._id, String(author._id)] },
+    status: "accepted",
+  });
+  return Boolean(follow);
+}
+
+async function filterPostsForViewer(posts, viewerId) {
+  if (!posts.length) return posts;
+  const authorIds = [...new Map(posts.filter((post) => post.authorId).map((post) => [String(post.authorId), ObjectId.isValid(post.authorId) ? new ObjectId(post.authorId) : post.authorId])).values()];
+  const privateAuthors = await getUserCollec().find({ _id: { $in: authorIds }, isPrivate: true }, { projection: { _id: 1 } }).toArray();
+  if (!privateAuthors.length) return posts;
+  const privateIds = privateAuthors.map((user) => user._id);
+  const currentIds = [new ObjectId(viewerId), String(viewerId)];
+  const follows = await getFollowCollec().find({ followerId: { $in: currentIds }, followingId: { $in: privateIds }, status: "accepted" }).toArray();
+  const allowed = new Set([String(viewerId), ...follows.map((follow) => String(follow.followingId))]);
+  return posts.filter((post) => !privateIds.some((id) => String(id) === String(post.authorId)) || allowed.has(String(post.authorId)));
 }
 
 app.get("/confessions", auth, async (req, res) => {
@@ -216,6 +383,35 @@ app.post("/logout", (req, res) => {
   res.send("Logged out successfully");
 });
 
+app.patch("/settings/privacy", auth, async (req, res) => {
+  if (typeof req.body?.isPrivate !== "boolean") return res.status(400).send("isPrivate must be boolean");
+  await getUserCollec().updateOne({ _id: new ObjectId(req.user.id) }, { $set: { isPrivate: req.body.isPrivate } });
+  res.send({ isPrivate: req.body.isPrivate });
+});
+
+app.get("/settings/blocked", auth, async (req, res) => {
+  const ids = (await getUserCollec().findOne({ _id: new ObjectId(req.user.id) }))?.blockedUserIds || [];
+  const parsed = ids.map((id) => ObjectId.isValid(id) ? new ObjectId(id) : id);
+  const users = await getUserCollec().find({ _id: { $in: parsed } }, { projection: { fullname: 1, profilePhoto: 1 } }).toArray();
+  res.send(users);
+});
+
+app.delete("/settings/blocked/:userId", auth, async (req, res) => {
+  await getUserCollec().updateOne({ _id: new ObjectId(req.user.id) }, { $pull: { blockedUserIds: req.params.userId } });
+  res.send({ success: true });
+});
+
+app.get("/settings/posts/:kind", auth, async (req, res) => {
+  const id = new ObjectId(req.user.id);
+  const user = await getUserCollec().findOne({ _id: id });
+  let filter;
+  if (req.params.kind === "liked") filter = { likes: { $in: [id, req.user.id] } };
+  else if (req.params.kind === "saved") filter = { _id: { $in: (user?.savedPostIds || []).map((x) => ObjectId.isValid(x) ? new ObjectId(x) : x) } };
+  else return res.status(404).send("Unknown collection");
+  const posts = await getPostCollec().find(filter).sort({ createdAt: -1 }).limit(100).toArray();
+  res.send(await filterPostsForViewer(posts, req.user.id));
+});
+
 app.get("/admin/students", auth, requireFacultyOrAdmin, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -352,6 +548,7 @@ app.post(["/createPost", "/post"], auth, async (req, res) => {
       song: req.body.song || "",
       poll: req.body.poll || null,
       archived: false,
+      flagged: false,
       authorId: authorObjectId,
       authorName: authorUser?.fullname || "Campus User",
       authorPhoto: authorUser?.profilePhoto || "",
@@ -371,7 +568,16 @@ app.get(["/getPosts", "/post"], auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
     const posts = await postCollec.find({ archived: { $ne: true } }).sort({ createdAt: -1 }).toArray();
-    res.send(posts);
+    res.send(await filterPostsForViewer(posts, req.user.id));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get("/events", auth, async (req, res) => {
+  try {
+    const posts = await getPostCollec().find({ poll: { $ne: null }, archived: { $ne: true } }).sort({ createdAt: -1 }).limit(100).toArray();
+    res.send(await filterPostsForViewer(posts, req.user.id));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -685,20 +891,19 @@ app.get("/explore/trending", auth, async (req, res) => {
       getTrendingPeople(req.user.id, 15),
       getTrendingPosts(25),
     ]);
-    res.send({ trendingPeople, trendingPosts });
+    res.send({ trendingPeople, trendingPosts: await filterPostsForViewer(trendingPosts, req.user.id) });
   } catch (err) {
     console.error("Error in /explore/trending:", err);
     res.status(500).send(err.message);
   }
 });
 
-// Dedicated Trending Posts endpoint
 app.get(["/explore/posts", "/api/posts/trending", "/api/posts/explore/trending"], auth, async (req, res) => {
   try {
     const parsedLimit = parseInt(req.query.limit, 10);
     const limit = isNaN(parsedLimit) ? 25 : Math.min(Math.max(parsedLimit, 1), 50);
     const posts = await getTrendingPosts(limit);
-    res.send(posts);
+    res.send(await filterPostsForViewer(posts, req.user.id));
   } catch (err) {
     console.error("Error in explore trending posts:", err);
     res.status(500).send(err.message);
@@ -717,7 +922,6 @@ app.get(["/explore/profiles", "/api/profiles/trending"], auth, async (req, res) 
   }
 });
 
-// SEARCH: Dedicated User Profiles Search (Pure matching, NOT trending)
 app.get(["/users/search", "/api/users/search"], auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -729,11 +933,9 @@ app.get(["/users/search", "/api/users/search"], auth, async (req, res) => {
       return res.send([]);
     }
 
-    // Escape regex special characters
     const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "i");
 
-    // Pure text match - DO NOT rank by likes/comments/followers/popularity!
     const matches = await userCollec
       .find(
         {
@@ -757,7 +959,6 @@ app.get(["/users/search", "/api/users/search"], auth, async (req, res) => {
 
     const matchIds = matches.map((u) => u._id);
 
-    // Fetch follow states for current user
     const myFollows = await followCollec
       .find({
         followerId: currentUserId,
@@ -859,7 +1060,6 @@ app.patch("/post/:id/like", auth, async (req, res) => {
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
 
-    // Single atomic conditional unlike: matches only if user is already in likes
     const unlikeResult = await postCollec.findOneAndUpdate(
       { _id: postId, likes: userId },
       {
@@ -875,11 +1075,9 @@ app.patch("/post/:id/like", auth, async (req, res) => {
     let updated;
 
     if (unlikeResult) {
-      // User was already in likes and has been atomically unliked
       liked = false;
       updated = unlikeResult;
 
-      // Remove any existing unread like notification from this user for this post
       await notifCollec.deleteMany({
         recipientId: post.authorId,
         senderId: userId,
@@ -887,7 +1085,6 @@ app.patch("/post/:id/like", auth, async (req, res) => {
         postId: postId,
       });
     } else {
-      // User was NOT in likes: single atomic conditional like adding both likes and likeEvents
       const likeResult = await postCollec.findOneAndUpdate(
         { _id: postId, likes: { $ne: userId } },
         {
@@ -900,7 +1097,6 @@ app.patch("/post/:id/like", auth, async (req, res) => {
       liked = true;
       updated = likeResult || (await postCollec.findOne({ _id: postId }));
 
-      // Create notification only if like update actually matched (not double-tap) and actor !== postOwner
       const postAuthorIdStr = post.authorId?.toString();
       if (likeResult && postAuthorIdStr && postAuthorIdStr !== req.user.id) {
         const actorUser = await userCollec.findOne({ _id: userId });
@@ -917,7 +1113,6 @@ app.patch("/post/:id/like", auth, async (req, res) => {
       }
     }
 
-    // Exact same response shape: { liked, likeCount }
     res.send({ liked, likeCount: updated.likes?.length || 0 });
   } catch (err) {
     res.status(500).send(err.message);
@@ -949,7 +1144,6 @@ app.post("/post/:id/comment", auth, async (req, res) => {
 
     await postCollec.updateOne({ _id: postId }, { $push: { comments: newComment } });
 
-    // Create notification only if actor !== postOwner
     const postAuthorIdStr = post.authorId?.toString();
     if (postAuthorIdStr && postAuthorIdStr !== req.user.id) {
       await notifCollec.insertOne({
@@ -1001,7 +1195,8 @@ app.delete("/post/:postId/comment/:commentId", auth, async (req, res) => {
 app.get("/admin/posts", auth, requireAdmin, async (req, res) => {
   try {
     const postCollec = getPostCollec();
-    const posts = await postCollec.find({}).sort({ createdAt: -1 }).toArray();
+    let posts = await postCollec.find({}).sort({ createdAt: -1 }).toArray();
+    posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
     res.send(posts);
   } catch (err) {
     res.status(500).send(err.message);
@@ -1039,7 +1234,6 @@ app.patch("/post/:id/vote", auth, async (req, res) => {
   }
 });
 
-// Send follow request
 app.post("/follow/:targetUserId", auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -1102,7 +1296,6 @@ app.post("/follow/:targetUserId", auth, async (req, res) => {
   }
 });
 
-// Accept follow request
 app.post("/follow/accept/:targetUserId", auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -1131,19 +1324,14 @@ app.post("/follow/accept/:targetUserId", auth, async (req, res) => {
       { $set: { status: "accepted", updatedAt: new Date() } }
     );
 
-    // Synchronize counts in MongoDB for both users:
-    // Requester (User A): Following count increments (+1)
-    // Current User (User B): Followers count increments (+1)
     await syncUserFollowCounts(requesterId);
     await syncUserFollowCounts(currentUserId);
 
-    // Update notification on recipient side
     await notifCollec.updateMany(
       { recipientId: currentUserId, senderId: requesterId, type: "follow_request" },
       { $set: { status: "accepted" } }
     );
 
-    // Send acceptance notification to requester
     const currentUser = await userCollec.findOne({ _id: currentUserId });
     await notifCollec.insertOne({
       recipientId: requesterId,
@@ -1161,7 +1349,6 @@ app.post("/follow/accept/:targetUserId", auth, async (req, res) => {
   }
 });
 
-// Follow back
 app.post(["/follow/back/:targetUserId", "/follow-back/:targetUserId"], auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -1206,13 +1393,9 @@ app.post(["/follow/back/:targetUserId", "/follow-back/:targetUserId"], auth, asy
       });
     }
 
-    // Synchronize counts:
-    // Current User (B) following count +1
-    // Target User (A) followers count +1
     await syncUserFollowCounts(currentUserId);
     await syncUserFollowCounts(targetUserId);
 
-    // Send notification to target user (User A)
     const currentUser = await userCollec.findOne({ _id: currentUserId });
     await notifCollec.insertOne({
       recipientId: targetUserId,
@@ -1230,7 +1413,6 @@ app.post(["/follow/back/:targetUserId", "/follow-back/:targetUserId"], auth, asy
   }
 });
 
-// Reject follow request
 app.post("/follow/reject/:targetUserId", auth, async (req, res) => {
   try {
     const followCollec = getFollowCollec();
@@ -1266,7 +1448,6 @@ app.post("/follow/reject/:targetUserId", auth, async (req, res) => {
   }
 });
 
-// Unfollow user (or cancel pending request)
 app.delete(["/unfollow/:targetUserId", "/follow/:targetUserId"], auth, async (req, res) => {
   try {
     const followCollec = getFollowCollec();
@@ -1284,7 +1465,6 @@ app.delete(["/unfollow/:targetUserId", "/follow/:targetUserId"], auth, async (re
       followingId: { $in: [targetUserId, req.params.targetUserId] },
     });
 
-    // Remove any pending follow request notifications
     await notifCollec.deleteMany({
       recipientId: { $in: [targetUserId, req.params.targetUserId] },
       senderId: { $in: [currentUserId, req.user.id] },
@@ -1292,20 +1472,15 @@ app.delete(["/unfollow/:targetUserId", "/follow/:targetUserId"], auth, async (re
       status: "pending",
     });
 
-    // Synchronize counts in MongoDB for both users:
-    // Current User (User A): Following count decrements (-1)
-    // Target User (User B): Followers count decrements (-1)
     await syncUserFollowCounts(currentUserId);
     await syncUserFollowCounts(targetUserId);
 
-    // NEVER send an unfollow notification!
     res.send({ message: "Unfollowed successfully", status: "none" });
   } catch (err) {
     res.status(500).send(err.message);
   }
 });
 
-// List of followers (accepted only)
 app.get("/users/:userId/followers", auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -1329,7 +1504,6 @@ app.get("/users/:userId/followers", auth, async (req, res) => {
   }
 });
 
-// List of following (accepted only)
 app.get("/users/:userId/following", auth, async (req, res) => {
   try {
     const userCollec = getUserCollec();
@@ -1353,7 +1527,6 @@ app.get("/users/:userId/following", auth, async (req, res) => {
   }
 });
 
-// User's unarchived posts
 app.get("/users/:userId/posts", auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
@@ -1363,6 +1536,9 @@ app.get("/users/:userId/posts", auth, async (req, res) => {
     }
 
     const targetId = new ObjectId(req.params.userId);
+    const author = await getUserCollec().findOne({ _id: targetId }, { projection: { isPrivate: 1 } });
+    if (!author) return res.status(404).send("User not found");
+    if (!(await canViewUserPosts(req.user.id, { ...author, _id: targetId }))) return res.status(403).send("This account is private. Follow the account to see its posts.");
     const posts = await postCollec
       .find({ authorId: targetId, archived: { $ne: true } })
       .sort({ createdAt: -1 })
@@ -1373,10 +1549,6 @@ app.get("/users/:userId/posts", auth, async (req, res) => {
     res.status(500).send(err.message);
   }
 });
-
-// ==========================================
-// NOTIFICATIONS ROUTES
-// ==========================================
 
 app.get("/notifications", auth, async (req, res) => {
   try {
@@ -1444,7 +1616,6 @@ app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
     const target = await userCollec.findOne({ _id: targetId });
     if (!target) return res.status(404).send("User not found");
 
-    // Faculty can only warn Students, same rule as suspend/reactivate
     if (req.user.role === "Faculty" && target.role !== "Student") {
       return res.status(403).send("Faculty can only warn student accounts");
     }
@@ -1472,18 +1643,6 @@ app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
     res.status(500).send(err.message);
   }
 });
-
-connectDB()
-  .then(() => {
-    app.listen(3000, () => {
-      console.log("Server running on 3000");
-      startDigestScheduler(digestDataAccess);
-    });
-  })
-  .catch((err) => {
-    console.error("Failed to connect to MongoDB:", err.message);
-    process.exit(1);
-  });
 
 app.use("/explore/digest", auth, digestRouter);
 
@@ -1593,22 +1752,36 @@ app.get("/faculty/posts", auth, requireFacultyOrAdmin, async (req, res) => {
       .sort({ createdAt: -1 })
       .toArray();
 
-    // flagged posts float to the top, regardless of date
     posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
 
-    res.send(posts);
+    res.send(await filterPostsForViewer(posts, req.user.id));
   } catch (err) {
     res.status(500).send(err.message);
   }
 });
 
-app.get("/admin/posts", auth, requireAdmin, async (req, res) => {
+app.get("/campus-chat/history", auth, async (req, res) => {
   try {
-    const postCollec = getPostCollec();
-    let posts = await postCollec.find({}).sort({ createdAt: -1 }).toArray();
-    posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
-    res.send(posts);
+    const campusChatCollec = getCampusChatCollec();
+    const messages = await campusChatCollec
+      .find({ senderRole: req.user.role || "Student" })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(messages.reverse());
   } catch (err) {
     res.status(500).send(err.message);
   }
 });
+
+connectDB()
+  .then(() => {
+    server.listen(3000, () => {
+      console.log("Server running on 3000");
+      startDigestScheduler(digestDataAccess);
+    });
+  })
+  .catch((err) => {
+    console.error("Failed to connect to MongoDB:", err.message);
+    process.exit(1);
+  });

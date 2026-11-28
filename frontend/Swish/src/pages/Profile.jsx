@@ -27,6 +27,7 @@ const ShowProfile = () => {
   const [followingCount, setFollowingCount] = useState(0);
   const [relationshipStatus, setRelationshipStatus] = useState('none'); // 'none' | 'requested' | 'following' | 'self'
   const [userPosts, setUserPosts] = useState([]);
+  const [postsPrivate, setPostsPrivate] = useState(false);
   const [selectedPost, setSelectedPost] = useState(null);
 
   // Modal lists
@@ -67,6 +68,7 @@ const ShowProfile = () => {
       setFollowerCount(Number(targetProfile.followerCount ?? targetProfile.followers ?? 0));
       setFollowingCount(Number(targetProfile.followingCount ?? targetProfile.following ?? 0));
       setRelationshipStatus(targetProfile.relationshipStatus || (isSelf ? 'self' : 'none'));
+      setPostsPrivate(false);
 
       // 3. Fetch user's posts
       try {
@@ -74,8 +76,9 @@ const ShowProfile = () => {
           withCredentials: true,
         });
         setUserPosts(postsRes.data || []);
-      } catch {
+      } catch (postsError) {
         setUserPosts([]);
+        if (postsError.response?.status === 403) setPostsPrivate(true);
       }
     } catch (err) {
       console.error('Error fetching profile:', err);
@@ -421,7 +424,9 @@ const ShowProfile = () => {
             <span>POSTS</span>
           </div>
 
-          {userPosts.length === 0 ? (
+          {postsPrivate ? (
+            <p className="no-posts-text">This account is private. Follow to see their posts.</p>
+          ) : userPosts.length === 0 ? (
             <p className="no-posts-text">No posts yet.</p>
           ) : (
             <div className="profile-posts-grid">

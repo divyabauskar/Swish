@@ -10,6 +10,7 @@ import '../components/Layout.css';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 
+
 function Home() {
   const nav = useNavigate();
   let stories = ["Coding Club", "Aarav", "Drama Soc", "Debate"];
@@ -252,7 +253,7 @@ function Home() {
       .finally(() => setSubmittingFlag(false));
   };
 
-  const visiblePosts = posts.filter((p) => !p.archived);
+  const visiblePosts = posts.filter((p) => !p.archived && !p.poll);
 
   return (
     <div className="page-wrapper" onClick={() => setOpenMenuId(null)}>

@@ -1,5 +1,4 @@
 const { MongoClient } = require("mongodb");
-const { isDigestOperational } = require("./digestConfig");
 require("dotenv").config();
 
 const client = new MongoClient(process.env.MONGO_URL);
@@ -14,13 +13,6 @@ async function connectDB() {
   await db.collection("follows").createIndex({ followingId: 1, status: 1 });
   await db.collection("follows").createIndex({ followerId: 1, status: 1 });
   await db.collection("notifications").createIndex({ recipientId: 1, createdAt: -1 });
-
-  const digestStatus = isDigestOperational();
-  if (digestStatus.operational) {
-    await db.collection("posts").createIndex({ createdAt: -1, flagged: 1, archived: 1 });
-    await db.collection("digests").createIndex({ weekKey: 1 }, { unique: true });
-    await db.collection("digests").createIndex({ windowStart: -1 });
-  }
 }
 
 function getUserCollec() {
@@ -43,20 +35,16 @@ function getNotifCollec() {
   return db.collection("notifications");
 }
 
+function getCampusChatCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("campusMessages");
+}
+
 function getConfessionCollec() {
   if (!db) throw new Error("Database not connected yet");
   return db.collection("confessions");
 }
 
-function getDigestCollec() {
-  if (!db) throw new Error("Database not connected yet");
-  return db.collection("digests");
-}
-
-module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getConfessionCollec, getDigestCollec };
 
 
-
-
-
- 
+module.exports = { connectDB, getUserCollec, getPostCollec, getFollowCollec, getNotifCollec, getCampusChatCollec, getConfessionCollec };

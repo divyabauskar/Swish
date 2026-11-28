@@ -9,7 +9,10 @@ import Post from './pages/Post';
 import MyPosts from './pages/MyPosts';
 import Explore from './pages/Explore';
 import Search from './pages/Search';
+import CampusConnect from './pages/CampusConnect';
 import Confessions from './pages/Confessions';
+import Settings from './pages/Settings';
+import Events from './pages/Events';
 
 function App() {
   return (
@@ -27,7 +30,10 @@ function App() {
         <Route path="/profile/:userId" element={<Profile />} />
         <Route path="/create" element={<Post />} />
         <Route path="/my-posts" element={<MyPosts />} />
+        <Route path="/campus-connect" element={<CampusConnect />} />
         <Route path="/confessions" element={<Confessions />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/events" element={<Events />} />
       </Routes>
     </BrowserRouter>
   );
