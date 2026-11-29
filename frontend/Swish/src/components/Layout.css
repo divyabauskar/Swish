@@ -302,6 +302,11 @@ html, body {
 .privacy-row { margin-top:12px; }.privacy-row small { display:block; margin-top:5px; color:#8C8494; }
 .privacy-row input { width:20px; height:20px; accent-color:#FF5C7A; }
 .setting-person button { border:1px solid #EDE3D6; border-radius:8px; padding:8px 12px; background:#fff; cursor:pointer; }
+.setting-person-info { display:flex; align-items:center; gap:12px; min-width:0; }
+.setting-person-avatar { width:40px; height:40px; border-radius:50%; object-fit:cover; flex-shrink:0; border:2px solid #FFB347; }
+.setting-person-avatar-placeholder { display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#FF5C7A,#FFB347); color:#fff; font-family:'Fraunces',serif; font-weight:700; font-size:16px; }
+.setting-person-name { margin:0; font-size:14.5px; font-weight:700; color:#241E30; }
+.setting-person-meta { margin:2px 0 0; font-size:12.5px; color:#6B6478; }
 .setting-post { display:block; width:100%; text-align:left; padding:12px 0; border:0; border-top:1px solid #F0E6D8; background:white; color:#241E30; cursor:pointer; }
 .settings-posts { display:flex; flex-direction:column; gap:16px; margin:0 16px 20px; }
 .settings-posts h2 { margin:0; padding:0 4px; color:#241E30; font:700 19px 'Fraunces',serif; }
@@ -563,4 +568,21 @@ html, body {
   font-size: 12px;
   margin-top: 2px;
   font-weight: 600;
+}
+
+.notif-item.notif-user-report {
+  background: #FFF6EE;
+}
+
+.notif-high-priority-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: #C4294D;
+  color: #FFF;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
 }

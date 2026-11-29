@@ -15,6 +15,10 @@ function AdminDashboard() {
   let [warningTarget, setWarningTarget] = useState(null); // { id, name, isStudent }
   let [warningReason, setWarningReason] = useState("");
   let [sendingWarning, setSendingWarning] = useState(false);
+  let [reports, setReports] = useState([]);
+  let [reportsLoading, setReportsLoading] = useState(true);
+  let [reportsError, setReportsError] = useState("");
+  let [reportActionId, setReportActionId] = useState(null);
   let [toast, setToast] = useState({ message: "", type: "" });
 
   let showToast = (message, type = "success") => {
@@ -42,6 +46,65 @@ function AdminDashboard() {
 
   useEffect(() => { fetchStudents(); }, [studentDept, studentStatus]);
   useEffect(() => { fetchFaculty(); }, [facultyDept, facultyStatus]);
+
+  let fetchReports = () => {
+    setReportsLoading(true);
+    axios
+      .get("http://localhost:3000/reports", { params: { status: "pending" }, withCredentials: true })
+      .then((res) => {
+        setReports(res.data || []);
+        setReportsError("");
+      })
+      .catch((err) => setReportsError(getErrorMessage(err)))
+      .finally(() => setReportsLoading(false));
+  };
+
+  useEffect(() => {
+    let active = true;
+    axios
+      .get("http://localhost:3000/reports", { params: { status: "pending" }, withCredentials: true })
+      .then((res) => {
+        if (active) {
+          setReports(res.data || []);
+          setReportsError("");
+        }
+      })
+      .catch((err) => {
+        if (active) setReportsError(getErrorMessage(err));
+      })
+      .finally(() => {
+        if (active) setReportsLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  let handleReportAction = (report, action) => {
+    if (reportActionId) return;
+    const targetName = report.reportedUser?.fullname || "this user";
+    if (
+      action === "suspend" &&
+      !window.confirm(`Suspend ${targetName}'s account and resolve all open reports against them?`)
+    ) {
+      return;
+    }
+
+    setReportActionId(report._id);
+    axios
+      .patch(
+        `http://localhost:3000/reports/${report._id}/review`,
+        { action },
+        { withCredentials: true }
+      )
+      .then((res) => {
+        showToast(res.data?.message || "Report updated", "success");
+        fetchReports();
+        if (action === "suspend") {
+          fetchStudents();
+        }
+      })
+      .catch((err) => showToast(getErrorMessage(err), "error"))
+      .finally(() => setReportActionId(null));
+  };
 
   let approveFaculty = (id) => {
     axios.patch(`http://localhost:3000/admin/approve/${id}`, {}, { withCredentials: true })
@@ -283,6 +346,103 @@ function AdminDashboard() {
             ))}
           </tbody>
         </table>
+      </section>
+
+      <section className="reports-section">
+        <h2>Reports</h2>
+        {reportsLoading && <p className="reports-state-msg">Loading reports...</p>}
+        {!reportsLoading && reportsError && (
+          <p className="reports-state-msg reports-error-msg" role="alert">
+            {reportsError}
+          </p>
+        )}
+        {!reportsLoading && !reportsError && reports.length === 0 && (
+          <p className="reports-state-msg">No open reports</p>
+        )}
+        {!reportsLoading && !reportsError && reports.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Reported User</th>
+                <th>Reason</th>
+                <th>Description</th>
+                <th>Open Reporters</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map((r) => {
+                const name = r.reportedUser?.fullname || "Campus User";
+                const photo = r.reportedUser?.profilePhoto || "";
+                const count = r.openReporterCount ?? 0;
+                const isHigh = Boolean(r.highPriority || count >= 3);
+                const isStudentTarget = (r.reportedUserRole || "Student") === "Student";
+                const busy = reportActionId !== null;
+
+                return (
+                  <tr key={r._id}>
+                    <td>
+                      <div className="report-user-cell">
+                        {photo ? (
+                          <img src={photo} alt={name} className="report-avatar" />
+                        ) : (
+                          <div className="report-avatar report-avatar-placeholder">
+                            {name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div>
+                          <span className="report-user-name">{name}</span>
+                          {isHigh && <span className="high-priority-badge">HIGH PRIORITY</span>}
+                        </div>
+                      </div>
+                    </td>
+                    <td>{r.reason}</td>
+                    <td>{r.description || "—"}</td>
+                    <td>
+                      <span className={`report-count-pill ${isHigh ? "report-count-high" : ""}`}>
+                        {count} {count === 1 ? "distinct user" : "distinct users"}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`status-badge status-${r.status}`}>{r.status}</span>
+                    </td>
+                    <td>
+                      <div className="action-buttons">
+                        <button
+                          type="button"
+                          className="btn-dismiss"
+                          disabled={busy}
+                          onClick={() => handleReportAction(r, "dismiss")}
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-resolve"
+                          disabled={busy}
+                          onClick={() => handleReportAction(r, "resolve")}
+                        >
+                          Resolve
+                        </button>
+                        {isStudentTarget && (
+                          <button
+                            type="button"
+                            className="btn-suspend"
+                            disabled={busy}
+                            onClick={() => handleReportAction(r, "suspend")}
+                          >
+                            Suspend
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </section>
 
       {warningTarget && (

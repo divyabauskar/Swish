@@ -358,3 +358,94 @@
   background: #C4294D;
   color: #fff;
 }
+
+/* ---------- Reports Section ---------- */
+.admin-dashboard section.reports-section {
+  border-left-color: #FF5C7A;
+}
+
+.reports-state-msg {
+  color: #6B6478;
+  font-size: 14px;
+  margin: 8px 0 0;
+}
+
+.reports-error-msg {
+  color: #C4294D;
+  font-weight: 600;
+}
+
+.report-user-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.report-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 2px solid #FFB347;
+}
+
+.report-avatar-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #FF5C7A, #FFB347);
+  color: #fff;
+  font-family: 'Fraunces', serif;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.report-user-name {
+  font-weight: 700;
+  color: #241E30;
+  display: block;
+}
+
+.high-priority-badge {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: #C4294D;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.report-count-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 16px;
+  background: #F2EAE0;
+  color: #241E30;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.report-count-pill.report-count-high {
+  background: #FFE3E8;
+  color: #C4294D;
+}
+
+.admin-dashboard .btn-dismiss {
+  background: #EDE3D6;
+  color: #241E30;
+}
+
+.admin-dashboard .btn-resolve {
+  background: #0E7C7B;
+  color: #fff;
+}
+
+.admin-dashboard button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}

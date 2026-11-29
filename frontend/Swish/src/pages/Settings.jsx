@@ -30,10 +30,23 @@ export default function Settings() {
   const [error, setError] = useState('');
   const [selectedPost, setSelectedPost] = useState(null);
 
+  const fetchBlocked = () => {
+    axios
+      .get(`${API}/settings/blocked`, { withCredentials: true })
+      .then(({ data }) => setBlocked(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  };
+
   useEffect(() => {
     axios.get(`${API}/profile`, { withCredentials: true }).then(({ data }) => setProfile(data)).catch(() => nav('/login'));
-    axios.get(`${API}/settings/blocked`, { withCredentials: true }).then(({ data }) => setBlocked(data)).catch(() => {});
+    fetchBlocked();
   }, [nav]);
+
+  useEffect(() => {
+    if (section === 'blocked') {
+      fetchBlocked();
+    }
+  }, [section]);
 
   useEffect(() => {
     if (!['liked', 'saved'].includes(section)) return;
@@ -59,8 +72,16 @@ export default function Settings() {
   };
 
   const unblock = async (user) => {
-    await axios.delete(`${API}/settings/blocked/${user._id}`, { withCredentials: true });
-    setBlocked((list) => list.filter((item) => item._id !== user._id));
+    try {
+      const { data } = await axios.delete(`${API}/settings/blocked/${user._id}`, { withCredentials: true });
+      if (Array.isArray(data)) {
+        setBlocked(data);
+      } else {
+        fetchBlocked();
+      }
+    } catch (err) {
+      setError(err.response?.data || 'Could not unblock user');
+    }
   };
 
   return <div className="page-wrapper"><main className="app-shell settings-page">
@@ -68,7 +89,24 @@ export default function Settings() {
     {error && <p role="alert">{error}</p>}
     <nav className="settings-tabs">{[['privacy','Privacy'],['liked','Liked'],['saved','Saved'],['blocked','Blocked accounts']].map(([key,label]) => <button key={key} className={section===key?'selected':''} onClick={() => { setItems([]); setError(''); setSelectedPost(null); setSection(key); }}>{label}</button>)}</nav>
     {section === 'privacy' && <section className="settings-card"><h2>Account privacy</h2><p>Choose who can see your profile and posts.</p><label className="privacy-row"><span><b>Private account</b><small>Only approved followers can see your posts.</small></span><input type="checkbox" checked={!!profile?.isPrivate} onChange={(e) => setPrivacy(e.target.checked)} /></label></section>}
-    {section === 'blocked' && <section className="settings-card"><h2>Blocked accounts</h2>{blocked.length ? blocked.map((user)=><div className="setting-person" key={user._id}><span>{user.fullname || 'Campus user'}</span><button onClick={()=>unblock(user)}>Unblock</button></div>) : <p>No blocked accounts.</p>}</section>}
+    {section === 'blocked' && <section className="settings-card"><h2>Blocked accounts</h2>{blocked.length ? blocked.map((user)=>{
+      const displayName = user.fullname || user.fullName || 'Campus user';
+      const meta = [user.role, user.department].filter(Boolean).join(' • ');
+      return <div className="setting-person" key={user._id}>
+        <div className="setting-person-info">
+          {user.profilePhoto ? (
+            <img src={user.profilePhoto} alt={displayName} className="setting-person-avatar" />
+          ) : (
+            <div className="setting-person-avatar setting-person-avatar-placeholder">{displayName.charAt(0).toUpperCase()}</div>
+          )}
+          <div>
+            <p className="setting-person-name">{displayName}</p>
+            {meta && <p className="setting-person-meta">{meta}</p>}
+          </div>
+        </div>
+        <button onClick={()=>unblock(user)}>Unblock</button>
+      </div>;
+    }) : <p>No blocked accounts.</p>}</section>}
     {['liked','saved'].includes(section) && <section className="settings-posts"><h2>{section === 'liked' ? 'Posts you liked' : 'Saved posts'}</h2>{items.length ? <div className="settings-post-grid">{items.map((post)=><button className="settings-post-tile" key={post._id} onClick={()=>setSelectedPost(post)} aria-label={`Open post by ${post.authorName || 'Campus user'}`}>
       {post.images?.[0] ? <img src={post.images[0]} alt=""/> : <span className="settings-tile-caption">{post.caption || post.poll?.question || 'Post'}</span>}
       <span className="settings-tile-overlay"><b>{section === 'liked' ? '♥' : '▣'}</b>{post.images?.length > 1 && <b>▧</b>}</span>

@@ -18,6 +18,7 @@ let {
   getCampusChatCollec,
   getConfessionCollec,
   getReportCollec,
+  getUserReportCollec,
 } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -102,6 +103,7 @@ io.use((socket, next) => {
         const user = await getUserCollec().findOne({ _id: new ObjectId(decoded.id) }, { projection: { role: 1, accountStatus: 1, emailVerified: 1 } });
         if (!user || user.emailVerified !== true || user.accountStatus === "suspended" || user.accountStatus === "pending") return next(new Error("Account is not allowed to connect"));
         socket.user = { id: decoded.id, role: user.role };
+        socket.data.user = socket.user;
         next();
       } catch {
         next(new Error("Authentication error"));
@@ -144,7 +146,10 @@ io.on("connection", (socket) => {
       };
 
       const result = await campusChatCollec.insertOne(newMessage);
-      io.to(chatRoom).emit("campus_message", { ...newMessage, _id: result.insertedId });
+      await emitToRoomExcludingBlocked(chatRoom, socket.user.id, "campus_message", {
+        ...newMessage,
+        _id: result.insertedId,
+      });
     } catch (err) {
       console.error("CampusConnect message error:", err);
     }
@@ -164,7 +169,11 @@ io.on("connection", (socket) => {
       );
 
       if (res.modifiedCount > 0) {
-        io.to(chatRoom).emit("campus_message_updated", { messageId, text: trimmed, editedAt });
+        await emitToRoomExcludingBlocked(chatRoom, socket.user.id, "campus_message_updated", {
+          messageId,
+          text: trimmed,
+          editedAt,
+        });
       }
     } catch (err) {
       console.error("CampusConnect edit error:", err);
@@ -182,7 +191,9 @@ io.on("connection", (socket) => {
       );
 
       if (res.modifiedCount > 0) {
-        io.to(chatRoom).emit("campus_message_removed", { messageId });
+        await emitToRoomExcludingBlocked(chatRoom, socket.user.id, "campus_message_removed", {
+          messageId,
+        });
       }
     } catch (err) {
       console.error("CampusConnect unsend error:", err);
@@ -196,6 +207,9 @@ io.on("connection", (socket) => {
       const campusChatCollec = getCampusChatCollec();
       const msg = await campusChatCollec.findOne({ _id: new ObjectId(messageId) });
       if (!msg || msg.unsent) return;
+
+      const reactorBlockedSet = await getBlockedEitherWay(socket.user.id);
+      if (msg.senderId && reactorBlockedSet.has(String(msg.senderId))) return;
 
       const reactions = msg.reactions || {};
       const currentUsers = reactions[emoji] || [];
@@ -212,7 +226,15 @@ io.on("connection", (socket) => {
         { $set: { reactions } }
       );
 
-      io.to(chatRoom).emit("campus_message_reactions", { messageId, reactions });
+      const authorBlockedSet = msg.senderId ? await getBlockedEitherWay(msg.senderId) : new Set();
+      const combinedBlocked = new Set([...reactorBlockedSet, ...authorBlockedSet]);
+      await emitToRoomExcludingBlocked(
+        chatRoom,
+        socket.user.id,
+        "campus_message_reactions",
+        { messageId, reactions },
+        combinedBlocked
+      );
     } catch (err) {
       console.error("CampusConnect react error:", err);
     }
@@ -272,6 +294,112 @@ function imageFileToDataUrl(file, maxBytes) {
   return validateImageDataUrl(value, maxBytes) ? value : null;
 }
 
+const REPORT_REASONS = [
+  "Harassment or Bullying",
+  "Spam or Scam",
+  "Hate Speech",
+  "Inappropriate Content",
+  "Impersonation",
+  "Other",
+];
+
+async function getBlockedEitherWay(userId) {
+  const blocked = new Set();
+  if (!userId) return blocked;
+  const myIdStr = String(userId);
+  if (!ObjectId.isValid(myIdStr)) return blocked;
+  const myObjId = new ObjectId(myIdStr);
+  const userCollec = getUserCollec();
+
+  const [currentUser, blockers] = await Promise.all([
+    userCollec.findOne({ _id: myObjId }, { projection: { blockedUserIds: 1 } }),
+    userCollec
+      .find({ blockedUserIds: { $in: [myIdStr, myObjId] } }, { projection: { _id: 1 } })
+      .toArray(),
+  ]);
+
+  for (const id of currentUser?.blockedUserIds || []) {
+    const idStr = String(id);
+    if (idStr && idStr !== myIdStr) blocked.add(idStr);
+  }
+  for (const blocker of blockers) {
+    if (blocker?._id) {
+      const idStr = String(blocker._id);
+      if (idStr !== myIdStr) blocked.add(idStr);
+    }
+  }
+  return blocked;
+}
+
+async function getBlockedUsersList(userId) {
+  if (!userId || !ObjectId.isValid(String(userId))) return [];
+  const userCollec = getUserCollec();
+  const ids =
+    (await userCollec.findOne({ _id: new ObjectId(String(userId)) }, { projection: { blockedUserIds: 1 } }))
+      ?.blockedUserIds || [];
+  if (ids.length === 0) return [];
+  const parsed = ids
+    .map((id) => String(id))
+    .filter((id) => ObjectId.isValid(id))
+    .map((id) => new ObjectId(id));
+  if (parsed.length === 0) return [];
+  return userCollec
+    .find(
+      { _id: { $in: parsed } },
+      { projection: { fullname: 1, fullName: 1, profilePhoto: 1, role: 1, department: 1 } }
+    )
+    .toArray();
+}
+
+function filterBlockedComments(posts, blockedSet) {
+  if (!Array.isArray(posts) || posts.length === 0 || !blockedSet || blockedSet.size === 0) {
+    return posts;
+  }
+  const isVisible = (id) => !id || !blockedSet.has(String(id));
+  return posts.map((post) => {
+    const comments = Array.isArray(post.comments)
+      ? post.comments.filter((c) => isVisible(c?.authorId))
+      : post.comments;
+    const likes = Array.isArray(post.likes)
+      ? post.likes.filter(isVisible)
+      : post.likes;
+    const poll = post.poll?.options
+      ? {
+        ...post.poll,
+        options: post.poll.options.map((o) => ({
+          ...o,
+          votes: (o.votes || []).filter(isVisible),
+        })),
+      }
+      : post.poll;
+    return { ...post, comments, likes, poll };
+  });
+}
+
+async function createNotificationIfNotBlocked(notifDoc) {
+  const senderStr = notifDoc?.senderId ? String(notifDoc.senderId) : null;
+  const recipientStr = notifDoc?.recipientId ? String(notifDoc.recipientId) : null;
+  if (senderStr && recipientStr && senderStr !== recipientStr) {
+    const blockedSet = await getBlockedEitherWay(senderStr);
+    if (blockedSet.has(recipientStr)) return false;
+  }
+  await getNotifCollec().insertOne(notifDoc);
+  return true;
+}
+
+async function emitToRoomExcludingBlocked(chatRoom, senderId, eventName, payload, precomputedBlockedSet) {
+  const blockedSet = precomputedBlockedSet || (await getBlockedEitherWay(senderId));
+  const sockets = await io.in(chatRoom).fetchSockets();
+  for (const recipientSocket of sockets) {
+    const liveSocket = io.sockets.sockets.get(recipientSocket.id);
+    const recipientUser = recipientSocket.data?.user || liveSocket?.user;
+    const recipientId = recipientUser?.id ? String(recipientUser.id) : null;
+    if (!recipientId) continue;
+    if (blockedSet.has(recipientId)) continue;
+    recipientSocket.emit(eventName, payload);
+  }
+}
+
 async function canViewUserPosts(viewerId, author) {
   if (!author?.isPrivate || String(viewerId) === String(author._id)) return true;
   const follow = await getFollowCollec().findOne({
@@ -290,14 +418,21 @@ async function canViewPost(viewerId, post) {
 
 async function filterPostsForViewer(posts, viewerId) {
   if (!posts.length) return posts;
-  const authorIds = [...new Map(posts.filter((post) => post.authorId).map((post) => [String(post.authorId), ObjectId.isValid(post.authorId) ? new ObjectId(post.authorId) : post.authorId])).values()];
+  const blockedSet = await getBlockedEitherWay(viewerId);
+  const nonBlockedPosts =
+    blockedSet.size > 0
+      ? posts.filter((post) => !post.authorId || !blockedSet.has(String(post.authorId)))
+      : posts;
+  const visiblePosts = filterBlockedComments(nonBlockedPosts, blockedSet);
+  if (!visiblePosts.length) return visiblePosts;
+  const authorIds = [...new Map(visiblePosts.filter((post) => post.authorId).map((post) => [String(post.authorId), ObjectId.isValid(post.authorId) ? new ObjectId(post.authorId) : post.authorId])).values()];
   const privateAuthors = await getUserCollec().find({ _id: { $in: authorIds }, isPrivate: true }, { projection: { _id: 1 } }).toArray();
-  if (!privateAuthors.length) return posts;
+  if (!privateAuthors.length) return visiblePosts;
   const privateIds = privateAuthors.map((user) => user._id);
   const currentIds = [new ObjectId(viewerId), String(viewerId)];
   const follows = await getFollowCollec().find({ followerId: { $in: currentIds }, followingId: { $in: privateIds }, status: "accepted" }).toArray();
   const allowed = new Set([String(viewerId), ...follows.map((follow) => String(follow.followingId))]);
-  return posts.filter((post) => !privateIds.some((id) => String(id) === String(post.authorId)) || allowed.has(String(post.authorId)));
+  return visiblePosts.filter((post) => !privateIds.some((id) => String(id) === String(post.authorId)) || allowed.has(String(post.authorId)));
 }
 
 app.get("/confessions", auth, async (req, res) => {
@@ -513,6 +648,13 @@ app.get("/profile/:userId", auth, async (req, res) => {
       return res.status(400).send("Invalid user ID");
     }
 
+    if (req.user.id !== req.params.userId) {
+      const blockedSet = await getBlockedEitherWay(req.user.id);
+      if (blockedSet.has(req.params.userId)) {
+        return res.status(404).send("User not found");
+      }
+    }
+
     const targetId = new ObjectId(req.params.userId);
     const currentUserId = new ObjectId(req.user.id);
 
@@ -563,15 +705,101 @@ app.patch("/settings/privacy", auth, async (req, res) => {
 });
 
 app.get("/settings/blocked", auth, async (req, res) => {
-  const ids = (await getUserCollec().findOne({ _id: new ObjectId(req.user.id) }))?.blockedUserIds || [];
-  const parsed = ids.map((id) => ObjectId.isValid(id) ? new ObjectId(id) : id);
-  const users = await getUserCollec().find({ _id: { $in: parsed } }, { projection: { fullname: 1, profilePhoto: 1 } }).toArray();
-  res.send(users);
+  try {
+    res.send(await getBlockedUsersList(req.user.id));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.post("/settings/blocked/:userId", auth, async (req, res) => {
+  try {
+    const userCollec = getUserCollec();
+    const followCollec = getFollowCollec();
+    const notifCollec = getNotifCollec();
+
+    if (!ObjectId.isValid(req.params.userId)) {
+      return res.status(400).send("Invalid user ID");
+    }
+
+    if (req.params.userId === req.user.id) {
+      return res.status(400).send("You cannot block yourself");
+    }
+
+    const blockerObjId = new ObjectId(req.user.id);
+    const targetObjId = new ObjectId(req.params.userId);
+
+    const [blocker, target] = await Promise.all([
+      userCollec.findOne({ _id: blockerObjId }, { projection: { role: 1 } }),
+      userCollec.findOne({ _id: targetObjId }, { projection: { role: 1 } }),
+    ]);
+
+    if (!target) {
+      return res.status(404).send("User not found");
+    }
+
+    const blockerRole = blocker?.role || req.user.role;
+    if (blockerRole !== "Student" || target.role !== "Student") {
+      return res.status(403).send("Only student-to-student blocking is allowed");
+    }
+
+    await userCollec.updateOne(
+      { _id: blockerObjId },
+      { $addToSet: { blockedUserIds: req.params.userId } }
+    );
+
+    await followCollec.deleteMany({
+      $or: [
+        {
+          followerId: { $in: [blockerObjId, req.user.id] },
+          followingId: { $in: [targetObjId, req.params.userId] },
+        },
+        {
+          followerId: { $in: [targetObjId, req.params.userId] },
+          followingId: { $in: [blockerObjId, req.user.id] },
+        },
+      ],
+    });
+
+    await notifCollec.deleteMany({
+      type: "follow_request",
+      status: "pending",
+      $or: [
+        {
+          recipientId: { $in: [targetObjId, req.params.userId] },
+          senderId: { $in: [blockerObjId, req.user.id] },
+        },
+        {
+          recipientId: { $in: [blockerObjId, req.user.id] },
+          senderId: { $in: [targetObjId, req.params.userId] },
+        },
+      ],
+    });
+
+    await Promise.all([
+      syncUserFollowCounts(blockerObjId),
+      syncUserFollowCounts(targetObjId),
+    ]);
+
+    res.send(await getBlockedUsersList(req.user.id));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
 });
 
 app.delete("/settings/blocked/:userId", auth, async (req, res) => {
-  await getUserCollec().updateOne({ _id: new ObjectId(req.user.id) }, { $pull: { blockedUserIds: req.params.userId } });
-  res.send({ success: true });
+  try {
+    if (!ObjectId.isValid(req.params.userId)) {
+      return res.status(400).send("Invalid user ID");
+    }
+    await getUserCollec().updateOne(
+      { _id: new ObjectId(req.user.id) },
+      { $pull: { blockedUserIds: { $in: [req.params.userId, new ObjectId(req.params.userId)] } } }
+    );
+    res.send(await getBlockedUsersList(req.user.id));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
 });
 
 app.get("/settings/posts/:kind", auth, async (req, res) => {
@@ -1046,7 +1274,12 @@ async function getTrendingPeople(currentUserId, limit = 15) {
     return b.engagement - a.engagement;
   });
 
-  const topCandidates = trendingCandidates.slice(0, limit);
+  const blockedSet = currentUserId ? await getBlockedEitherWay(currentUserId) : new Set();
+  const visibleTrending = blockedSet.size > 0
+    ? trendingCandidates.filter((u) => u._id && !blockedSet.has(u._id.toString()))
+    : trendingCandidates;
+
+  const topCandidates = visibleTrending.slice(0, limit);
   const topCandidateIds = topCandidates.map((u) => u._id).filter(Boolean);
   const topCandidateIdsStr = topCandidates.map((u) => u._id ? u._id.toString() : "").filter(Boolean);
 
@@ -1143,10 +1376,15 @@ app.get(["/users/search", "/api/users/search"], auth, async (req, res) => {
     const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "i");
 
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    const blockedObjectIds = [...blockedSet]
+      .filter((id) => ObjectId.isValid(id))
+      .map((id) => new ObjectId(id));
+
     const matches = await userCollec
       .find(
         {
-          _id: { $ne: currentUserId },
+          _id: { $nin: [currentUserId, ...blockedObjectIds] },
           accountStatus: { $ne: "suspended" },
           $or: [
             { fullname: regex },
@@ -1261,12 +1499,20 @@ app.patch("/post/:id/like", auth, async (req, res) => {
     const postCollec = getPostCollec();
     const notifCollec = getNotifCollec();
     const userCollec = getUserCollec();
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
     const postId = new ObjectId(req.params.id);
     const userId = new ObjectId(req.user.id);
 
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(post.authorId.toString())) {
+      return res.status(403).send("Cannot interact with this post");
+    }
 
     const unlikeResult = await postCollec.findOneAndUpdate(
       { _id: postId, likes: userId },
@@ -1308,7 +1554,7 @@ app.patch("/post/:id/like", auth, async (req, res) => {
       const postAuthorIdStr = post.authorId?.toString();
       if (likeResult && postAuthorIdStr && postAuthorIdStr !== req.user.id) {
         const actorUser = await userCollec.findOne({ _id: userId });
-        await notifCollec.insertOne({
+        await createNotificationIfNotBlocked({
           recipientId: post.authorId,
           senderId: userId,
           senderName: actorUser?.fullname || "Campus User",
@@ -1334,6 +1580,12 @@ app.patch("/post/:id/save", auth, async (req, res) => {
     const post = await getPostCollec().findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to save its posts.");
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(String(post.authorId))) {
+      return res.status(403).send("Cannot interact with this post");
+    }
+
     const userId = new ObjectId(req.user.id);
     const user = await getUserCollec().findOne({ _id: userId }, { projection: { savedPostIds: 1 } });
     const wasSaved = (user?.savedPostIds || []).some((id) => String(id) === String(postId));
@@ -1353,6 +1605,9 @@ app.post("/post/:id/comment", auth, async (req, res) => {
     const postCollec = getPostCollec();
     const userCollec = getUserCollec();
     const notifCollec = getNotifCollec();
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
     const postId = new ObjectId(req.params.id);
 
     const text = req.body.text?.trim();
@@ -1361,6 +1616,11 @@ app.post("/post/:id/comment", auth, async (req, res) => {
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(post.authorId.toString())) {
+      return res.status(403).send("Cannot interact with this post");
+    }
 
     const authorUser = await userCollec.findOne({ _id: new ObjectId(req.user.id) });
 
@@ -1376,7 +1636,7 @@ app.post("/post/:id/comment", auth, async (req, res) => {
 
     const postAuthorIdStr = post.authorId?.toString();
     if (postAuthorIdStr && postAuthorIdStr !== req.user.id) {
-      await notifCollec.insertOne({
+      await createNotificationIfNotBlocked({
         recipientId: post.authorId,
         senderId: new ObjectId(req.user.id),
         senderName: authorUser?.fullname || "Campus User",
@@ -1461,6 +1721,9 @@ app.post("/post/:id/report", auth, async (req, res) => {
 app.patch("/post/:id/vote", auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
     const postId = new ObjectId(req.params.id);
     const userId = req.user.id;
     const optionIndex = req.body.optionIndex;
@@ -1468,6 +1731,11 @@ app.patch("/post/:id/vote", auth, async (req, res) => {
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(post.authorId.toString())) {
+      return res.status(403).send("Cannot interact with this post");
+    }
     if (!post.poll || !post.poll.options) return res.status(400).send("This post has no poll");
     if (optionIndex < 0 || optionIndex >= post.poll.options.length) {
       return res.status(400).send("Invalid option index");
@@ -1510,6 +1778,11 @@ app.post("/follow/:targetUserId", auth, async (req, res) => {
     const targetUser = await userCollec.findOne({ _id: targetUserId });
     if (!targetUser) return res.status(404).send("Target user not found");
 
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(req.params.targetUserId)) {
+      return res.status(403).send("Cannot follow this user");
+    }
+
     const existingFollow = await followCollec.findOne({
       followerId: currentUserId,
       followingId: targetUserId,
@@ -1544,7 +1817,7 @@ app.post("/follow/:targetUserId", auth, async (req, res) => {
       status: "pending",
       createdAt: new Date(),
     };
-    await notifCollec.insertOne(newNotif);
+    await createNotificationIfNotBlocked(newNotif);
 
     res.send({ message: "Follow request sent", status: "requested" });
   } catch (err) {
@@ -1560,6 +1833,11 @@ app.post("/follow/accept/:targetUserId", auth, async (req, res) => {
 
     if (!ObjectId.isValid(req.params.targetUserId)) {
       return res.status(400).send("Invalid user ID");
+    }
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(req.params.targetUserId)) {
+      return res.status(403).send("Cannot accept follow request");
     }
 
     const currentUserId = new ObjectId(req.user.id);
@@ -1589,7 +1867,7 @@ app.post("/follow/accept/:targetUserId", auth, async (req, res) => {
     );
 
     const currentUser = await userCollec.findOne({ _id: currentUserId });
-    await notifCollec.insertOne({
+    await createNotificationIfNotBlocked({
       recipientId: requesterId,
       senderId: currentUserId,
       senderName: currentUser?.fullname || "Campus User",
@@ -1625,6 +1903,11 @@ app.post(["/follow/back/:targetUserId", "/follow-back/:targetUserId"], auth, asy
     const targetUser = await userCollec.findOne({ _id: targetUserId });
     if (!targetUser) return res.status(404).send("Target user not found");
 
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(req.params.targetUserId)) {
+      return res.status(403).send("Cannot follow this user");
+    }
+
     const existingFollow = await followCollec.findOne({
       followerId: currentUserId,
       followingId: targetUserId,
@@ -1653,7 +1936,7 @@ app.post(["/follow/back/:targetUserId", "/follow-back/:targetUserId"], auth, asy
     await syncUserFollowCounts(targetUserId);
 
     const currentUser = await userCollec.findOne({ _id: currentUserId });
-    await notifCollec.insertOne({
+    await createNotificationIfNotBlocked({
       recipientId: targetUserId,
       senderId: currentUserId,
       senderName: currentUser?.fullname || "Campus User",
@@ -1676,6 +1959,11 @@ app.post("/follow/reject/:targetUserId", auth, async (req, res) => {
 
     if (!ObjectId.isValid(req.params.targetUserId)) {
       return res.status(400).send("Invalid user ID");
+    }
+
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(req.params.targetUserId)) {
+      return res.status(403).send("Cannot reject follow request");
     }
 
     const currentUserId = new ObjectId(req.user.id);
@@ -1713,6 +2001,11 @@ app.delete(["/unfollow/:targetUserId", "/follow/:targetUserId"], auth, async (re
       return res.status(400).send("Invalid target user ID");
     }
 
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(req.params.targetUserId)) {
+      return res.status(403).send("Cannot unfollow this user");
+    }
+
     const currentUserId = new ObjectId(req.user.id);
     const targetUserId = new ObjectId(req.params.targetUserId);
 
@@ -1746,6 +2039,13 @@ app.get("/users/:userId/followers", auth, async (req, res) => {
       return res.status(400).send("Invalid user ID");
     }
 
+    if (req.user.id !== req.params.userId) {
+      const blockedSet = await getBlockedEitherWay(req.user.id);
+      if (blockedSet.has(req.params.userId)) {
+        return res.status(404).send("User not found");
+      }
+    }
+
     const targetId = new ObjectId(req.params.userId);
     const follows = await followCollec.find({ followingId: targetId, status: "accepted" }).toArray();
     const followerIds = follows.map((f) => f.followerId);
@@ -1754,7 +2054,12 @@ app.get("/users/:userId/followers", auth, async (req, res) => {
       .find({ _id: { $in: followerIds } }, { projection: { password: 0 } })
       .toArray();
 
-    res.send(followers);
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    const visibleFollowers = blockedSet.size > 0
+      ? followers.filter((u) => u?._id && !blockedSet.has(u._id.toString()))
+      : followers;
+
+    res.send(visibleFollowers);
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1769,6 +2074,13 @@ app.get("/users/:userId/following", auth, async (req, res) => {
       return res.status(400).send("Invalid user ID");
     }
 
+    if (req.user.id !== req.params.userId) {
+      const blockedSet = await getBlockedEitherWay(req.user.id);
+      if (blockedSet.has(req.params.userId)) {
+        return res.status(404).send("User not found");
+      }
+    }
+
     const targetId = new ObjectId(req.params.userId);
     const follows = await followCollec.find({ followerId: targetId, status: "accepted" }).toArray();
     const followingIds = follows.map((f) => f.followingId);
@@ -1777,7 +2089,12 @@ app.get("/users/:userId/following", auth, async (req, res) => {
       .find({ _id: { $in: followingIds } }, { projection: { password: 0 } })
       .toArray();
 
-    res.send(following);
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    const visibleFollowing = blockedSet.size > 0
+      ? following.filter((u) => u?._id && !blockedSet.has(u._id.toString()))
+      : following;
+
+    res.send(visibleFollowing);
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1791,6 +2108,11 @@ app.get("/users/:userId/posts", auth, async (req, res) => {
       return res.status(400).send("Invalid user ID");
     }
 
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (req.user.id !== req.params.userId && blockedSet.has(req.params.userId)) {
+      return res.status(404).send("User not found");
+    }
+
     const targetId = new ObjectId(req.params.userId);
     const author = await getUserCollec().findOne({ _id: targetId }, { projection: { isPrivate: 1 } });
     if (!author) return res.status(404).send("User not found");
@@ -1800,7 +2122,7 @@ app.get("/users/:userId/posts", auth, async (req, res) => {
       .sort({ createdAt: -1 })
       .toArray();
 
-    res.send(posts);
+    res.send(filterBlockedComments(posts, blockedSet));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1817,7 +2139,12 @@ app.get("/notifications", auth, async (req, res) => {
       .limit(50)
       .toArray();
 
-    res.send(notifications);
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    const visibleNotifications = blockedSet.size > 0
+      ? notifications.filter((n) => !n.senderId || !blockedSet.has(String(n.senderId)))
+      : notifications;
+
+    res.send(visibleNotifications);
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1878,7 +2205,7 @@ app.post("/admin/warn/:id", auth, requireFacultyOrAdmin, async (req, res) => {
 
     const senderUser = await userCollec.findOne({ _id: new ObjectId(req.user.id) });
 
-    await notifCollec.insertOne({
+    await createNotificationIfNotBlocked({
       recipientId: targetId,
       senderId: new ObjectId(req.user.id),
       senderName: senderUser?.fullname || "Admin",
@@ -1932,7 +2259,7 @@ app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
     try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
 
     if (post.authorId) {
-      await notifCollec.insertOne({
+      await createNotificationIfNotBlocked({
         recipientId: post.authorId,
         senderId: new ObjectId(req.user.id),
         senderName: flaggerUser?.fullname || "Faculty",
@@ -1982,7 +2309,7 @@ app.patch("/post/:postId/comment/:commentId/flag", auth, requireFacultyOrAdmin, 
     try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
 
     if (comment.authorId) {
-      await notifCollec.insertOne({
+      await createNotificationIfNotBlocked({
         recipientId: comment.authorId,
         senderId: new ObjectId(req.user.id),
         senderName: flaggerUser?.fullname || "Faculty",
@@ -2019,8 +2346,16 @@ app.get("/faculty/posts", auth, requireFacultyOrAdmin, async (req, res) => {
 app.get("/campus-chat/history", auth, async (req, res) => {
   try {
     const campusChatCollec = getCampusChatCollec();
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    const blockedObjectIds = [...blockedSet]
+      .filter((id) => ObjectId.isValid(id))
+      .map((id) => new ObjectId(id));
+    const filter = { senderRole: req.user.role || "Student" };
+    if (blockedSet.size > 0) {
+      filter.senderId = { $nin: [...blockedObjectIds, ...blockedSet] };
+    }
     const messages = await campusChatCollec
-      .find({ senderRole: req.user.role || "Student" })
+      .find(filter)
       .sort({ createdAt: -1 })
       .limit(100)
       .toArray();
@@ -2030,6 +2365,400 @@ app.get("/campus-chat/history", auth, async (req, res) => {
   }
 });
 
+
+app.post("/users/:userId/report", auth, async (req, res) => {
+  try {
+    const userCollec = getUserCollec();
+    const reportCollec = getUserReportCollec();
+
+    if (!ObjectId.isValid(req.params.userId)) {
+      return res.status(400).send("Invalid user ID");
+    }
+
+    if (req.params.userId === req.user.id) {
+      return res.status(400).send("You cannot report yourself");
+    }
+
+    const reportedObjId = new ObjectId(req.params.userId);
+    const reporterObjId = new ObjectId(req.user.id);
+
+    const reportedUser = await userCollec.findOne(
+      { _id: reportedObjId },
+      { projection: { role: 1 } }
+    );
+    if (!reportedUser) {
+      return res.status(404).send("User not found");
+    }
+    if (req.user.role === "Student" && reportedUser.role !== "Student") {
+      return res.status(403).send("Students can only report other students");
+    }
+
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    if (!REPORT_REASONS.includes(reason)) {
+      return res.status(400).send("Invalid report reason");
+    }
+
+    const description =
+      typeof req.body?.description === "string" ? req.body.description.trim() : "";
+    if (reason === "Other" && !description) {
+      return res.status(400).send("Description is required when reason is Other");
+    }
+    if (description.length > 500) {
+      return res.status(400).send("Description must be 500 characters or fewer");
+    }
+
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentCount = await reportCollec.countDocuments({
+      reporterId: reporterObjId,
+      createdAt: { $gte: oneDayAgo },
+    });
+    if (recentCount >= 5) {
+      return res
+        .status(429)
+        .send("Daily report limit reached. You can submit up to 5 reports per day.");
+    }
+
+    const existingOpen = await reportCollec.findOne({
+      reporterId: reporterObjId,
+      reportedUserId: reportedObjId,
+      status: "pending",
+    });
+    if (existingOpen) {
+      return res.status(409).send("You already have an open report against this user");
+    }
+
+    const reportedRole = reportedUser.role || "Student";
+    const reviewAuthority = reportedRole === "Student" ? ["Faculty", "Admin"] : ["Admin"];
+    const createdAt = new Date();
+
+    let insertResult;
+    try {
+      insertResult = await reportCollec.insertOne({
+        reportedUserId: reportedObjId,
+        reportedUserRole: reportedRole,
+        reporterId: reporterObjId,
+        reason,
+        description,
+        status: "pending",
+        priority: "normal",
+        reviewAuthority,
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNotes: "",
+        createdAt,
+      });
+    } catch (insertErr) {
+      if (insertErr?.code === 11000) {
+        return res.status(409).send("You already have an open report against this user");
+      }
+      throw insertErr;
+    }
+
+    const distinctReporters = await reportCollec.distinct("reporterId", {
+      reportedUserId: reportedObjId,
+      status: "pending",
+    });
+    const reportCount = distinctReporters.length;
+    let priority = "normal";
+    if (reportCount >= 3) {
+      priority = "high";
+      await reportCollec.updateMany(
+        { reportedUserId: reportedObjId, status: "pending" },
+        { $set: { priority: "high" } }
+      );
+    }
+
+    try {
+      const adminUser = await userCollec.findOne(
+        { role: "Admin" },
+        { projection: { _id: 1 } }
+      );
+      if (adminUser?._id) {
+        await createNotificationIfNotBlocked({
+          recipientId: adminUser._id,
+          senderId: reporterObjId,
+          type: "user_reported",
+          reportId: insertResult.insertedId,
+          reportedUserId: reportedObjId,
+          reason,
+          reportCount,
+          highPriority: false,
+          status: "unread",
+          createdAt: new Date(),
+        });
+
+        if (reportCount >= 3) {
+          const guardRes = await userCollec.updateOne(
+            { _id: reportedObjId, reportHighPriorityNotifiedAt: { $exists: false } },
+            { $set: { reportHighPriorityNotifiedAt: new Date() } }
+          );
+          if (guardRes.modifiedCount === 1) {
+            await createNotificationIfNotBlocked({
+              recipientId: adminUser._id,
+              senderId: reporterObjId,
+              type: "user_reported",
+              reportId: insertResult.insertedId,
+              reportedUserId: reportedObjId,
+              reason,
+              reportCount,
+              highPriority: true,
+              status: "unread",
+              createdAt: new Date(),
+            });
+          }
+        }
+      }
+    } catch (notifErr) {
+      console.error("Failed to create user_reported notification:", notifErr);
+    }
+
+    res.status(201).send({
+      message: "Report submitted successfully",
+      report: {
+        _id: insertResult.insertedId,
+        reportedUserId: reportedObjId,
+        reason,
+        description,
+        status: "pending",
+        priority,
+        reportCount,
+        reviewAuthority,
+        createdAt,
+      },
+    });
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get("/reports", auth, requireFacultyOrAdmin, async (req, res) => {
+  try {
+    const reportCollec = getUserReportCollec();
+    const userCollec = getUserCollec();
+    const filter = { reviewAuthority: req.user.role };
+    if (req.query.status) {
+      filter.status = req.query.status;
+    }
+
+    const reports = await reportCollec
+      .find(filter, { projection: { reporterId: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    if (reports.length === 0) {
+      return res.send([]);
+    }
+
+    const reportedUserObjIds = [
+      ...new Map(
+        reports
+          .filter((r) => r.reportedUserId)
+          .map((r) => {
+            const key = String(r.reportedUserId);
+            const val = ObjectId.isValid(key) ? new ObjectId(key) : r.reportedUserId;
+            return [key, val];
+          })
+      ).values(),
+    ];
+
+    const [reportedUsers, pendingReports] = await Promise.all([
+      userCollec
+        .find(
+          { _id: { $in: reportedUserObjIds } },
+          { projection: { fullname: 1, fullName: 1, profilePhoto: 1, role: 1 } }
+        )
+        .toArray(),
+      reportCollec
+        .find(
+          { reportedUserId: { $in: reportedUserObjIds }, status: "pending" },
+          { projection: { reportedUserId: 1, reporterId: 1 } }
+        )
+        .toArray(),
+    ]);
+
+    const userMap = new Map();
+    for (const u of reportedUsers) {
+      if (u?._id) userMap.set(String(u._id), u);
+    }
+
+    const openReportersMap = new Map();
+    for (const pr of pendingReports) {
+      if (!pr?.reportedUserId || !pr?.reporterId) continue;
+      const targetKey = String(pr.reportedUserId);
+      if (!openReportersMap.has(targetKey)) openReportersMap.set(targetKey, new Set());
+      openReportersMap.get(targetKey).add(String(pr.reporterId));
+    }
+
+    const enriched = reports.map((r) => {
+      const targetKey = String(r.reportedUserId);
+      const u = userMap.get(targetKey);
+      const openReporterCount = openReportersMap.get(targetKey)?.size || 0;
+      const highPriority = openReporterCount >= 3;
+      return {
+        ...r,
+        reportedUserRole: u?.role || r.reportedUserRole || "Student",
+        reportedUser: u
+          ? {
+            _id: u._id,
+            fullname: u.fullname || u.fullName || "Campus User",
+            profilePhoto: u.profilePhoto || "",
+          }
+          : {
+            _id: r.reportedUserId,
+            fullname: "Campus User",
+            profilePhoto: "",
+          },
+        openReporterCount,
+        highPriority,
+      };
+    });
+
+    enriched.sort(
+      (a, b) =>
+        (b.highPriority ? 1 : 0) - (a.highPriority ? 1 : 0) ||
+        (a.priority === "high" ? 0 : 1) - (b.priority === "high" ? 0 : 1)
+    );
+    res.send(enriched);
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.patch("/reports/:reportId/review", auth, requireFacultyOrAdmin, async (req, res) => {
+  try {
+    const reportCollec = getUserReportCollec();
+    const userCollec = getUserCollec();
+    if (!ObjectId.isValid(req.params.reportId)) {
+      return res.status(400).send("Invalid report ID");
+    }
+
+    const reportId = new ObjectId(req.params.reportId);
+    const report = await reportCollec.findOne({ _id: reportId });
+    if (!report) {
+      return res.status(404).send("Report not found");
+    }
+
+    if (!Array.isArray(report.reviewAuthority) || !report.reviewAuthority.includes(req.user.role)) {
+      return res.status(403).send("Not authorized to review this report");
+    }
+
+    const action = typeof req.body?.action === "string" ? req.body.action.trim() : "";
+    const legacyStatus = typeof req.body?.status === "string" ? req.body.status.trim() : "";
+
+    let nextStatus = "";
+    if (action) {
+      if (action === "dismiss") nextStatus = "dismissed";
+      else if (action === "resolve") nextStatus = "resolved";
+      else if (action === "suspend") nextStatus = "resolved";
+      else return res.status(400).send("Invalid review action");
+    } else if (["resolved", "dismissed", "reviewed"].includes(legacyStatus)) {
+      nextStatus = legacyStatus;
+    } else {
+      return res.status(400).send("Invalid review status");
+    }
+
+    const reviewNotes =
+      typeof req.body?.reviewNotes === "string" ? req.body.reviewNotes.trim().slice(0, 500) : "";
+
+    const reviewedAt = new Date();
+    const reviewedBy = new ObjectId(req.user.id);
+    const targetUserId = ObjectId.isValid(String(report.reportedUserId))
+      ? new ObjectId(String(report.reportedUserId))
+      : report.reportedUserId;
+
+    if (action === "suspend") {
+      if (req.user.role !== "Admin") {
+        return res.status(403).send("Only Admin can suspend accounts");
+      }
+
+      const targetUser = await userCollec.findOne(
+        { _id: targetUserId },
+        { projection: { role: 1 } }
+      );
+      if (!targetUser) {
+        return res.status(404).send("Reported user not found");
+      }
+      if (targetUser.role !== "Student") {
+        return res.status(403).send("Only Student accounts can be suspended");
+      }
+
+      await userCollec.updateOne(
+        { _id: targetUserId },
+        {
+          $set: { accountStatus: "suspended" },
+          $unset: { reportHighPriorityNotifiedAt: "" },
+        }
+      );
+
+      await reportCollec.updateMany(
+        { reportedUserId: targetUserId, status: "pending" },
+        {
+          $set: {
+            status: "resolved",
+            actionTaken: "suspended",
+            reviewedBy,
+            reviewedAt,
+            ...(reviewNotes ? { reviewNotes } : {}),
+          },
+        }
+      );
+
+      try {
+        invalidateLiveDigest();
+      } catch (e) {
+        console.error("[CampusPulse] Invalidation error:", e);
+      }
+
+      return res.send({
+        message: "Student account suspended and pending reports resolved",
+        report: {
+          _id: reportId,
+          status: "resolved",
+          actionTaken: "suspended",
+          reviewedBy,
+          reviewedAt,
+          reviewNotes,
+        },
+      });
+    }
+
+    await reportCollec.updateOne(
+      { _id: reportId },
+      {
+        $set: {
+          status: nextStatus,
+          reviewedBy,
+          reviewedAt,
+          reviewNotes,
+        },
+      }
+    );
+
+    const remainingPending = await reportCollec.countDocuments({
+      reportedUserId: targetUserId,
+      status: "pending",
+    });
+    if (remainingPending === 0) {
+      await userCollec.updateOne(
+        { _id: targetUserId },
+        { $unset: { reportHighPriorityNotifiedAt: "" } }
+      );
+    }
+
+    res.send({
+      message: "Report updated successfully",
+      report: {
+        _id: reportId,
+        status: nextStatus,
+        reviewedBy,
+        reviewedAt,
+        reviewNotes,
+      },
+    });
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
 app.use((err, _req, res, next) => {
   if (res.headersSent) return next(err);
   if (err instanceof multer.MulterError) {

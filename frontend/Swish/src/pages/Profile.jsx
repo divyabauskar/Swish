@@ -4,6 +4,15 @@ import axios from 'axios';
 import './Profile.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 
+const REPORT_REASONS = [
+  'Harassment or Bullying',
+  'Spam or Scam',
+  'Hate Speech',
+  'Inappropriate Content',
+  'Impersonation',
+  'Other',
+];
+
 const ShowProfile = () => {
   const { userId } = useParams();
   const nav = useNavigate();
@@ -13,6 +22,16 @@ const ShowProfile = () => {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState({ message: '', type: '' });
   const [actionLoading, setActionLoading] = useState(false);
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  // Report modal state
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportError, setReportError] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportSubmitted, setReportSubmitted] = useState(false);
 
   // Edit profile state (for self)
   const [showEditModal, setShowEditModal] = useState(false);
@@ -44,6 +63,8 @@ const ShowProfile = () => {
   // Fetch current user and target profile
   const fetchAllData = async () => {
     setLoading(true);
+    setBlockedByMe(false);
+    setShowProfileMenu(false);
     try {
       // 1. Fetch current logged-in user
       const selfRes = await axios.get('http://localhost:3000/profile', { withCredentials: true });
@@ -97,6 +118,111 @@ const ShowProfile = () => {
   const isOwnProfile =
     !userId ||
     (currentUser && profile && (profile._id?.toString() === currentUser._id?.toString()));
+
+  const canBlockTarget =
+    !isOwnProfile &&
+    currentUser?.role === 'Student' &&
+    profile?.role === 'Student';
+  const canReportTarget =
+    !isOwnProfile &&
+    !(currentUser?.role === 'Student' && profile?.role !== 'Student');
+
+  const blockTargetUser = async () => {
+    if (!profile || actionLoading) return false;
+    setActionLoading(true);
+    try {
+      await axios.post(
+        `http://localhost:3000/settings/blocked/${profile._id}`,
+        {},
+        { withCredentials: true }
+      );
+      setBlockedByMe(true);
+      setProfile(null);
+      setUserPosts([]);
+      setSelectedPost(null);
+      setModalListType(null);
+      setUserList([]);
+      setShowProfileMenu(false);
+      showToast('User blocked', 'success');
+      return true;
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+      return false;
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBlockUser = async () => {
+    if (!profile || actionLoading) return;
+    setShowProfileMenu(false);
+    const targetName = profile.fullname || profile.fullName || 'this user';
+    if (
+      !window.confirm(
+        `Block ${targetName}? Neither of you will be able to see each other's profile or posts, and any follow relationship will be removed.`
+      )
+    ) {
+      return;
+    }
+    await blockTargetUser();
+  };
+
+  const openReportModal = () => {
+    setShowProfileMenu(false);
+    setReportReason('');
+    setReportDescription('');
+    setReportError('');
+    setReportSubmitted(false);
+    setShowReportModal(true);
+  };
+
+  const closeReportModal = () => {
+    if (reportSubmitting) return;
+    setShowReportModal(false);
+    setReportError('');
+  };
+
+  const handleReportSubmit = async (e) => {
+    e.preventDefault();
+    if (!profile || reportSubmitting) return;
+
+    const trimmedDesc = reportDescription.trim();
+    if (!reportReason) {
+      setReportError('Please select a reason for reporting.');
+      return;
+    }
+    if (reportReason === 'Other' && !trimmedDesc) {
+      setReportError('Please provide a description when selecting Other.');
+      return;
+    }
+    if (trimmedDesc.length > 500) {
+      setReportError('Description must be 500 characters or fewer.');
+      return;
+    }
+
+    setReportSubmitting(true);
+    setReportError('');
+    try {
+      await axios.post(
+        `http://localhost:3000/users/${profile._id}/report`,
+        { reason: reportReason, description: trimmedDesc },
+        { withCredentials: true }
+      );
+      setReportSubmitted(true);
+      showToast('Report submitted', 'success');
+    } catch (err) {
+      setReportError(getErrorMessage(err));
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
+  const handleBlockAfterReport = async () => {
+    const blocked = await blockTargetUser();
+    if (blocked) {
+      setShowReportModal(false);
+    }
+  };
 
   // Follow Action
   const handleFollow = async () => {
@@ -256,6 +382,30 @@ const ShowProfile = () => {
     );
   }
 
+  if (blockedByMe) {
+    return (
+      <div className="profile-container">
+        {toast.message && (
+          <div className={`profile-toast ${toast.type === 'error' ? 'profile-toast-error' : 'profile-toast-success'}`}>
+            {toast.message}
+          </div>
+        )}
+        <div className="profile-card">
+          <button type="button" className="profile-back-btn" onClick={() => nav(-1)}>
+            ‹ Back
+          </button>
+          <h2>User Blocked</h2>
+          <p className="profile-loading-text">
+            You blocked this user. You can no longer see or interact with each other&apos;s profiles or posts.
+          </p>
+          <button type="button" className="btn-profile-primary" onClick={() => nav('/settings')}>
+            Manage Blocked Accounts
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!profile) {
     return (
       <div className="profile-container">
@@ -267,7 +417,7 @@ const ShowProfile = () => {
   const displayName = profile.fullname || profile.fullName || 'Campus User';
 
   return (
-    <div className="profile-container">
+    <div className="profile-container" onClick={() => setShowProfileMenu(false)}>
       {toast.message && (
         <div className={`profile-toast ${toast.type === 'error' ? 'profile-toast-error' : 'profile-toast-success'}`}>
           {toast.message}
@@ -275,11 +425,45 @@ const ShowProfile = () => {
       )}
 
       <div className="profile-card">
-        {/* Back navigation when viewing someone else */}
+        {/* Back navigation + actions menu when viewing someone else */}
         {!isOwnProfile && (
-          <button type="button" className="profile-back-btn" onClick={() => nav(-1)}>
-            ‹ Back
-          </button>
+          <div className="profile-top-row">
+            <button type="button" className="profile-back-btn" onClick={() => nav(-1)}>
+              ‹ Back
+            </button>
+
+            {(canReportTarget || canBlockTarget) && (
+              <div className="profile-menu-wrap" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="profile-menu-dots"
+                  aria-label="User actions"
+                  onClick={() => setShowProfileMenu((prev) => !prev)}
+                >
+                  ⋮
+                </button>
+                {showProfileMenu && (
+                  <div className="profile-menu-dropdown">
+                    {canReportTarget && (
+                      <button type="button" onClick={openReportModal}>
+                        Report User
+                      </button>
+                    )}
+                    {canBlockTarget && (
+                      <button
+                        type="button"
+                        className="profile-menu-danger"
+                        disabled={actionLoading}
+                        onClick={handleBlockUser}
+                      >
+                        Block User
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Profile Avatar */}
@@ -638,6 +822,97 @@ const ShowProfile = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Report User Modal */}
+      {showReportModal && (
+        <div className="modal-overlay" onClick={closeReportModal}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <h3>Report User</h3>
+            {reportSubmitted ? (
+              <div className="report-success-box">
+                <p className="report-success-msg">
+                  Thank you. Your report has been submitted for review.
+                </p>
+                {canBlockTarget && (
+                  <p className="report-block-prompt">
+                    Would you also like to block this user?
+                  </p>
+                )}
+                <div className="modal-actions">
+                  {canBlockTarget && (
+                    <button
+                      type="button"
+                      className="btn-report-block"
+                      disabled={actionLoading}
+                      onClick={handleBlockAfterReport}
+                    >
+                      {actionLoading ? 'Blocking...' : 'Block User'}
+                    </button>
+                  )}
+                  <button type="button" onClick={closeReportModal}>
+                    {canBlockTarget ? 'No, thanks' : 'Close'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleReportSubmit}>
+                <p className="report-modal-subtitle">
+                  Reporting <strong>{displayName}</strong>. Your identity will remain anonymous to this user.
+                </p>
+
+                {reportError && (
+                  <p className="report-error-msg" role="alert">
+                    {reportError}
+                  </p>
+                )}
+
+                <select
+                  value={reportReason}
+                  onChange={(e) => {
+                    setReportReason(e.target.value);
+                    setReportError('');
+                  }}
+                  aria-label="Report reason"
+                  required
+                >
+                  <option value="">Select a reason</option>
+                  {REPORT_REASONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+
+                <textarea
+                  placeholder={
+                    reportReason === 'Other'
+                      ? 'Please describe the issue (required for Other)...'
+                      : 'Additional details (optional)...'
+                  }
+                  value={reportDescription}
+                  maxLength={500}
+                  onChange={(e) => {
+                    setReportDescription(e.target.value);
+                    setReportError('');
+                  }}
+                />
+                <div className="report-char-count">
+                  {reportDescription.length}/500
+                </div>
+
+                <div className="modal-actions">
+                  <button type="submit" disabled={reportSubmitting}>
+                    {reportSubmitting ? 'Submitting...' : 'Submit'}
+                  </button>
+                  <button type="button" onClick={closeReportModal} disabled={reportSubmitting}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

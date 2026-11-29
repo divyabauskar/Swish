@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
@@ -6,14 +6,33 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState({});
+  const [toast, setToast] = useState('');
+  const seenReportIdsRef = useRef(new Set());
   const nav = useNavigate();
 
   const fetchNotifications = async () => {
     try {
       const res = await axios.get('http://localhost:3000/notifications', { withCredentials: true });
-      setNotifications(res.data);
+      const data = res.data || [];
+      setNotifications(data);
+
+      const newReportNotif = data.find(
+        (n) => n.type === 'user_reported' && n.status === 'unread' && !seenReportIdsRef.current.has(n._id)
+      );
+      data.forEach((n) => {
+        if (n.type === 'user_reported') seenReportIdsRef.current.add(n._id);
+      });
+      if (newReportNotif) {
+        const count = newReportNotif.reportCount || 1;
+        const msg = newReportNotif.highPriority
+          ? `HIGH PRIORITY: A user was reported for ${newReportNotif.reason} (${count} open reports).`
+          : `A user was reported for ${newReportNotif.reason} (${count} open ${count === 1 ? 'report' : 'reports'}).`;
+        setToast(msg);
+        setTimeout(() => setToast(''), 3500);
+      }
+
       if (onCountUpdate) {
-        const unreadCount = res.data.filter(
+        const unreadCount = data.filter(
           (n) => n.status === 'pending' || n.status === 'unread'
         ).length;
         onCountUpdate(unreadCount);
@@ -104,6 +123,11 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
 
   return (
     <div className="notif-modal-overlay" onClick={onClose}>
+      {toast && (
+        <div className="global-toast" role="status">
+          {toast}
+        </div>
+      )}
       <div className="notif-modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="notif-modal-header">
           <h3>Notifications</h3>
@@ -129,20 +153,30 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
               const isActioning = actionLoading[notif.senderId];
               const isWarning = notif.type === 'warning';
               const isFlag = notif.type === 'post_flagged' || notif.type === 'comment_flagged';
+              const isUserReport = notif.type === 'user_reported';
 
               return (
                 <div
                   key={notif._id}
-                  className={`notif-item ${notif.status === 'unread' ? 'notif-unread' : ''} ${isWarning ? 'notif-warning' : ''} ${isFlag ? 'notif-flag' : ''}`}
+                  className={`notif-item ${notif.status === 'unread' ? 'notif-unread' : ''} ${isWarning ? 'notif-warning' : ''} ${isFlag ? 'notif-flag' : ''} ${isUserReport ? 'notif-user-report' : ''}`}
                 >
                   <div
                     className="notif-avatar-wrap"
-                    onClick={() => handleUserClick(notif.senderId)}
+                    onClick={() => {
+                      if (isUserReport) {
+                        onClose();
+                        nav('/admin-dashboard');
+                      } else {
+                        handleUserClick(notif.senderId);
+                      }
+                    }}
                   >
                     {isWarning ? (
                       <div className="notif-avatar notif-avatar-warning">⚠️</div>
                     ) : isFlag ? (
                       <div className="notif-avatar notif-avatar-flag">🚩</div>
+                    ) : isUserReport ? (
+                      <div className="notif-avatar notif-avatar-flag">🚨</div>
                     ) : notif.senderPhoto ? (
                       <img src={notif.senderPhoto} alt="" className="notif-avatar" />
                     ) : (
@@ -154,53 +188,66 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
 
                   <div className="notif-body">
                     <p className="notif-text">
-                      <strong
-                        className="notif-sender-name"
-                        onClick={() => handleUserClick(notif.senderId)}
-                      >
-                        {isWarning ? 'Admin' : notif.senderName}
-                      </strong>{' '}
-                      {notif.type === 'follow_request' && 'wants to follow you.'}
-                      {notif.type === 'follow_accept' && 'accepted your follow request.'}
-                      {notif.type === 'follow_back' && 'followed you back.'}
-                      {notif.type === 'like' && 'liked your post.'}
-                      {notif.type === 'comment' && (
+                      {isUserReport ? (
                         <>
-                          commented on your post.
-                          {notif.commentText && (
-                            <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
-                              "{notif.commentText}"
-                            </span>
+                          <strong>Moderation Alert</strong>{' '}
+                          A user was reported for {notif.reason} ({notif.reportCount || 1} open{' '}
+                          {(notif.reportCount || 1) === 1 ? 'report' : 'reports'}).
+                          {notif.highPriority && (
+                            <span className="notif-high-priority-badge">HIGH PRIORITY</span>
                           )}
                         </>
-                      )}
-                      {isWarning && (
+                      ) : (
                         <>
-                          issued you a warning.
-                          {notif.warningText && (
-                            <span className="notif-warning-text">
-                              "{notif.warningText}"
-                            </span>
+                          <strong
+                            className="notif-sender-name"
+                            onClick={() => handleUserClick(notif.senderId)}
+                          >
+                            {isWarning ? 'Admin' : notif.senderName}
+                          </strong>{' '}
+                          {notif.type === 'follow_request' && 'wants to follow you.'}
+                          {notif.type === 'follow_accept' && 'accepted your follow request.'}
+                          {notif.type === 'follow_back' && 'followed you back.'}
+                          {notif.type === 'like' && 'liked your post.'}
+                          {notif.type === 'comment' && (
+                            <>
+                              commented on your post.
+                              {notif.commentText && (
+                                <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
+                                  "{notif.commentText}"
+                                </span>
+                              )}
+                            </>
                           )}
-                        </>
-                      )}
-                      {notif.type === 'post_flagged' && (
-                        <>
-                          flagged your post.
-                          {notif.flagReason && (
-                            <span className="notif-flag-text">
-                              "{notif.flagReason}"
-                            </span>
+                          {isWarning && (
+                            <>
+                              issued you a warning.
+                              {notif.warningText && (
+                                <span className="notif-warning-text">
+                                  "{notif.warningText}"
+                                </span>
+                              )}
+                            </>
                           )}
-                        </>
-                      )}
-                      {notif.type === 'comment_flagged' && (
-                        <>
-                          flagged your comment.
-                          {notif.flagReason && (
-                            <span className="notif-flag-text">
-                              "{notif.flagReason}"
-                            </span>
+                          {notif.type === 'post_flagged' && (
+                            <>
+                              flagged your post.
+                              {notif.flagReason && (
+                                <span className="notif-flag-text">
+                                  "{notif.flagReason}"
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {notif.type === 'comment_flagged' && (
+                            <>
+                              flagged your comment.
+                              {notif.flagReason && (
+                                <span className="notif-flag-text">
+                                  "{notif.flagReason}"
+                                </span>
+                              )}
+                            </>
                           )}
                         </>
                       )}

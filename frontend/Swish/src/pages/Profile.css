@@ -265,6 +265,7 @@
 }
 
 @media (max-width: 480px) {
+
   .profile-card,
   .modal-content {
     padding: 26px 22px;
@@ -502,8 +503,15 @@
 }
 
 @keyframes toastSlideDown {
-  from { opacity: 0; transform: translate(-50%, -10px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 /* ---------- Back Button ---------- */
@@ -832,4 +840,138 @@
   font-size: 12px;
   color: #8C8494;
   margin: 0;
+}
+
+/* ---------- Profile Block / Report Menu & Modal ---------- */
+.profile-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.profile-card .profile-menu-dots {
+  margin-top: 20px;
+  padding: 10px 14px;
+  border: 1.5px solid #EDE3D6;
+  border-radius: 10px;
+  background: #FFF;
+  color: #241E30;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.profile-card .profile-menu-dots:hover {
+  background: #FDF6EC;
+  box-shadow: none;
+  transform: none;
+}
+
+.profile-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 150px;
+  background: #FFF;
+  border: 1px solid #F0E6D8;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(36, 30, 48, 0.16);
+  overflow: hidden;
+  z-index: 40;
+}
+
+.profile-card .profile-menu-dropdown button {
+  display: block;
+  width: 100%;
+  margin-top: 0;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #241E30;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.profile-card .profile-menu-dropdown button:hover {
+  background: #FDF6EC;
+  box-shadow: none;
+  transform: none;
+}
+
+.profile-card .profile-menu-dropdown button.profile-menu-danger {
+  color: #C4294D;
+}
+
+.report-modal-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: #6B6478;
+  text-align: left;
+  line-height: 1.45;
+}
+
+.report-error-msg {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #FFE3E8;
+  color: #C4294D;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.report-char-count {
+  text-align: right;
+  font-size: 11.5px;
+  color: #8C8494;
+  margin-top: -8px;
+}
+
+.report-success-box {
+  text-align: left;
+}
+
+.report-success-msg {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #E1F3F0;
+  color: #0E7C7B;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.report-block-prompt {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: #241E30;
+  font-weight: 600;
+}
+
+.modal-actions button.btn-report-block {
+  flex: 1;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: #C4294D;
+  color: #FFF;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* ---------- Top row: Back (left) + ⋯ menu (right) ---------- */
+.profile-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+/* match the Back pill's height */
+.profile-card .profile-top-row .profile-menu-dots {
+  padding: 12px 16px;
 }
