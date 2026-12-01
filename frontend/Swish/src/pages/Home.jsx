@@ -12,6 +12,8 @@ import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 
 
+const FEED_PAGE_SIZE = 10;
+
 function Home() {
   const nav = useNavigate();
   let stories = ["Coding Club", "Aarav", "Drama Soc", "Debate"];
@@ -58,7 +60,7 @@ function Home() {
         profileData = profileRes.data;
         setProfile(profileRes.data);
         setSavedPostIds((profileRes.data.savedPostIds || []).map(String));
-        return axios.get('http://localhost:3000/post', { params: { limit: 30, page: 0 }, withCredentials: true });
+        return axios.get('http://localhost:3000/post', { params: { limit: FEED_PAGE_SIZE, page: 0 }, withCredentials: true });
       })
       .then((postsRes) => {
         if (!isMounted || !postsRes) return;
@@ -270,7 +272,7 @@ function Home() {
     setLoadingMorePosts(true);
     const nextPage = feedPage + 1;
     try {
-      const { data, headers } = await axios.get('http://localhost:3000/post', { params: { limit: 30, page: nextPage }, withCredentials: true });
+      const { data, headers } = await axios.get('http://localhost:3000/post', { params: { limit: FEED_PAGE_SIZE, page: nextPage }, withCredentials: true });
       setPosts((current) => [...current, ...data]);
       setLikedPosts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, (post.likes || []).some((id) => String(id) === String(profile?._id))])) }));
       setLikeCounts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])) }));
@@ -343,7 +345,7 @@ function Home() {
                       onClick={() => post.authorId && nav(`/profile/${post.authorId}`)}
                     >
                       {post.authorPhoto ? (
-                        <img src={post.authorPhoto} alt="" className="ig-avatar" />
+                        <img src={post.authorPhoto} alt="" className="ig-avatar" loading="lazy" decoding="async" />
                       ) : (
                         <div className="ig-avatar ig-avatar-placeholder">
                           {(post.authorName || 'U').charAt(0).toUpperCase()}
@@ -384,7 +386,7 @@ function Home() {
                   {post.images && post.images.length > 0 && (
                     <div className="ig-image-scroll">
                       {post.images.map((img, idx) => (
-                        <img key={idx} src={img} alt="" className="ig-image" />
+                        <img key={idx} src={img} alt="" className="ig-image" loading="lazy" decoding="async" />
                       ))}
                     </div>
                   )}
