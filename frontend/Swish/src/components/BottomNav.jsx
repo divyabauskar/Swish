@@ -1,7 +1,10 @@
+import { API_BASE_URL } from '../config/api';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import './Layout.css';
+
+let eventsCache = { value: null, cachedAt: 0, pending: null };
 
 function BottomNav() {
   let nav = useNavigate();
@@ -11,24 +14,35 @@ function BottomNav() {
     let active = true;
     const checkEvents = async () => {
       try {
-        const { data } = await axios.get('http://localhost:3000/events', { withCredentials: true });
-        if (active) {
-          let lastSeen = Number(localStorage.getItem('swish_events_last_seen_at'));
-          if (!lastSeen) {
-            lastSeen = Date.now();
-            localStorage.setItem('swish_events_last_seen_at', String(lastSeen));
+        if (Date.now() - eventsCache.cachedAt > 45000) {
+          if (!eventsCache.pending) {
+            eventsCache.pending = axios.get(`${API_BASE_URL}/events`, { withCredentials: true })
+              .then(({ data }) => {
+                let lastSeen = Number(localStorage.getItem('swish_events_last_seen_at'));
+                if (!lastSeen) {
+                  lastSeen = Date.now();
+                  localStorage.setItem('swish_events_last_seen_at', String(lastSeen));
+                }
+                eventsCache.value = (data || []).some((post) => new Date(post.createdAt).getTime() > lastSeen);
+                eventsCache.cachedAt = Date.now();
+                return eventsCache.value;
+              })
+              .finally(() => { eventsCache.pending = null; });
           }
-          setHasNewEvents((data || []).some((post) => new Date(post.createdAt).getTime() > lastSeen));
+          await eventsCache.pending;
         }
+        if (active) setHasNewEvents(Boolean(eventsCache.value));
       } catch { /* no event indicator while signed out */ }
     };
     checkEvents();
-    const timer = setInterval(checkEvents, 20000);
+    const timer = setInterval(checkEvents, 60000);
     return () => { active = false; clearInterval(timer); };
   }, []);
 
   const markEventsSeen = () => {
     localStorage.setItem('swish_events_last_seen_at', String(Date.now()));
+    eventsCache.value = false;
+    eventsCache.cachedAt = Date.now();
     setHasNewEvents(false);
   };
 

@@ -1,40 +1,61 @@
+import { Component, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import Signup from './pages/Signup';
-import Login from './pages/Login';
-import Admin from './pages/Admin';
-import AdminPosts from './pages/AdminPosts';
-import Home from './pages/Home';
-import Profile from './pages/Profile';
-import Post from './pages/Post';  
-import MyPosts from './pages/MyPosts';
-import Explore from './pages/Explore';
-import Search from './pages/Search';
-import CampusConnect from './pages/CampusConnect';
-import Confessions from './pages/Confessions';
-import Settings from './pages/Settings';
-import Events from './pages/Events';
+
+const Signup = lazy(() => import('./pages/Signup'));
+const Login = lazy(() => import('./pages/Login'));
+const Admin = lazy(() => import('./pages/Admin'));
+const AdminPosts = lazy(() => import('./pages/AdminPosts'));
+const Home = lazy(() => import('./pages/Home'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Post = lazy(() => import('./pages/Post'));
+const MyPosts = lazy(() => import('./pages/MyPosts'));
+const Explore = lazy(() => import('./pages/Explore'));
+const Search = lazy(() => import('./pages/Search'));
+const CampusConnect = lazy(() => import('./pages/CampusConnect'));
+const Confessions = lazy(() => import('./pages/Confessions'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Events = lazy(() => import('./pages/Events'));
+
+class RouteErrorBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) {
+      return <main className="route-loading" role="alert"><div><p>This page could not load. Check your connection and retry.</p><button type="button" onClick={() => window.location.reload()}>Retry</button></div></main>;
+    }
+    return this.props.children;
+  }
+}
 
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Navigate to="/login" />} />
-        <Route path="/signup" element={<Signup />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/admin-dashboard" element={<Admin />} />
-        <Route path="/admin-posts" element={<AdminPosts />} />
-        <Route path="/home" element={<Home/>}/>
-        <Route path="/explore" element={<Explore />} />
-        <Route path="/search" element={<Search />} />
-        <Route path="/profile" element={<Profile />} />
-        <Route path="/profile/:userId" element={<Profile />} />
-        <Route path="/create" element={<Post />} />
-        <Route path="/my-posts" element={<MyPosts />} />
-        <Route path="/campus-connect" element={<CampusConnect />} />
-        <Route path="/confessions" element={<Confessions />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="/events" element={<Events />} />
-      </Routes>
+      <RouteErrorBoundary>
+        <Suspense fallback={<div className="route-loading" role="status" aria-live="polite">Loading Swish…</div>}>
+        <Routes>
+          <Route path="/" element={<Navigate to="/login" />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/admin-dashboard" element={<Admin />} />
+          <Route path="/admin-posts" element={<AdminPosts />} />
+          <Route path="/home" element={<Home />} />
+          <Route path="/explore" element={<Explore />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/profile/:userId" element={<Profile />} />
+          <Route path="/create" element={<Post />} />
+          <Route path="/my-posts" element={<MyPosts />} />
+          <Route path="/campus-connect" element={<CampusConnect />} />
+          <Route path="/confessions" element={<Confessions />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/events" element={<Events />} />
+        </Routes>
+        </Suspense>
+      </RouteErrorBoundary>
     </BrowserRouter>
   );
 }

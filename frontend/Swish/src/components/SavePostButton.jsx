@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState } from 'react';
 import axios from 'axios';
 import SaveCollectionModal from './SaveCollectionModal';
@@ -37,7 +38,7 @@ export default function SavePostButton({
     setSaving(true);
     try {
       const { data } = await axios.patch(
-        `http://localhost:3000/post/${postId}/save`,
+        `${API_BASE_URL}/post/${postId}/save`,
         { saved: true },
         { withCredentials: true }
       );

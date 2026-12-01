@@ -1,8 +1,11 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import NotificationModal from './NotificationModal';
 import './Layout.css';
+
+let unreadCache = { value: 0, cachedAt: 0, pending: null };
 
 function Navbar() {
   const nav = useNavigate();
@@ -11,11 +14,20 @@ function Navbar() {
 
   const fetchUnreadCount = async () => {
     try {
-      const res = await axios.get('http://localhost:3000/notifications', { withCredentials: true });
-      const pendingCount = res.data.filter(
-        (n) => n.status === 'pending' || n.status === 'unread'
-      ).length;
-      setUnreadCount(pendingCount);
+      if (Date.now() - unreadCache.cachedAt < 30000) {
+        setUnreadCount(unreadCache.value);
+        return;
+      }
+      if (!unreadCache.pending) {
+        unreadCache.pending = axios.get(`${API_BASE_URL}/notifications`, { withCredentials: true })
+          .then((res) => {
+            unreadCache.value = (res.data || []).filter((n) => n.status === 'pending' || n.status === 'unread').length;
+            unreadCache.cachedAt = Date.now();
+            return unreadCache.value;
+          })
+          .finally(() => { unreadCache.pending = null; });
+      }
+      setUnreadCount(await unreadCache.pending);
     } catch {
       // Ignored if not logged in
     }
@@ -23,7 +35,7 @@ function Navbar() {
 
   useEffect(() => {
     fetchUnreadCount();
-    const interval = setInterval(fetchUnreadCount, 15000);
+    const interval = setInterval(fetchUnreadCount, 60000);
     return () => clearInterval(interval);
   }, []);
 

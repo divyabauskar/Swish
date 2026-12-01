@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
@@ -20,7 +21,7 @@ function AdminPosts() {
 
   const loadPosts = () => {
     axios
-      .get('http://localhost:3000/admin/posts', { withCredentials: true })
+      .get(`${API_BASE_URL}/admin/posts`, { withCredentials: true })
       .then((res) => setPosts(res.data))
       .catch((err) => {
         console.error('Error loading posts:', err);
@@ -46,7 +47,7 @@ function AdminPosts() {
     );
 
     axios
-      .delete(`http://localhost:3000/post/${postId}/comment/${commentId}`, { withCredentials: true })
+      .delete(`${API_BASE_URL}/post/${postId}/comment/${commentId}`, { withCredentials: true })
       .then(() => showToast('Comment deleted', 'success'))
       .catch((err) => {
         console.error('Error deleting comment:', err);
@@ -56,7 +57,7 @@ function AdminPosts() {
 
   const handlePostDelete = (post) => {
     if (!window.confirm(`Permanently remove the post by ${post.authorName || 'this user'}?`)) return;
-    axios.delete(`http://localhost:3000/post/${post._id}`, { withCredentials: true })
+    axios.delete(`${API_BASE_URL}/post/${post._id}`, { withCredentials: true })
       .then(() => {
         setPosts((list) => list.filter((item) => item._id !== post._id));
         showToast('Post removed', 'success');
@@ -85,7 +86,7 @@ function AdminPosts() {
     setSendingWarning(true);
     axios
       .post(
-        `http://localhost:3000/admin/warn/${warningTarget.id}`,
+        `${API_BASE_URL}/admin/warn/${warningTarget.id}`,
         { reason: warningReason.trim() },
         { withCredentials: true }
       )
@@ -175,7 +176,7 @@ function AdminPosts() {
                 {post.images && post.images.length > 0 && (
                   <div className="ig-image-scroll">
                     {post.images.map((img, idx) => (
-                      <img key={idx} src={img} alt="" className="ig-image" />
+                      <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
                     ))}
                   </div>
                 )}

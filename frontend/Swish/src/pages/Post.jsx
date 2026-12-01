@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from "react";
+import { API_BASE_URL } from '../config/api';
+import React, { useState } from "react";
 import axios from "axios";
 import "./Post.css";
 import { getErrorMessage } from "../utils/getErrorMessage";
 
 const Post = () => {
-  const [post, setPost] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [toast, setToast] = useState({ message: "", type: "" });
 
@@ -25,22 +24,6 @@ const Post = () => {
     setToast({ message, type });
     setTimeout(() => setToast({ message: "", type: "" }), 3000);
   };
-
-  const fetchPost = async () => {
-    try {
-      const res = await axios.get("http://localhost:3000/post", { withCredentials: true });
-      setPost(res.data);
-    } catch (err) {
-      console.error("Error fetching post:", err);
-      showToast(getErrorMessage(err), "error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchPost();
-  }, []);
 
   const openModal = () => {
     setCaption("");
@@ -150,8 +133,7 @@ const Post = () => {
       formData.append("poll", JSON.stringify(poll));
       formData.append("driveLink", category === "event" ? driveLink : "");
       imageFiles.forEach((file) => formData.append("images", file));
-      const res = await axios.post("http://localhost:3000/post", formData, { withCredentials: true });
-      setPost(res.data);
+      const res = await axios.post(`${API_BASE_URL}/post`, formData, { withCredentials: true });
       closeModal();
       showToast("Post created successfully!", "success");
     } catch (err) {
@@ -161,14 +143,6 @@ const Post = () => {
       setSubmitting(false);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="create-post-container">
-        <p>Loading posts...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="create-post-container">
@@ -183,8 +157,8 @@ const Post = () => {
       )}
 
       {showModal && (
-        <div className="modal-overlay" onClick={closeModal}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className="create-post-modal-overlay" onClick={closeModal}>
+          <div className="create-post-modal-content" onClick={(e) => e.stopPropagation()}>
             <h3>Create Post</h3>
             <form onSubmit={handleCreatePost} className="post-form">
               <div className="form-group">
@@ -318,7 +292,7 @@ const Post = () => {
                 />
               </div>
 
-              <div className="modal-actions">
+              <div className="create-post-modal-actions">
                 <button type="submit" disabled={submitting}>{submitting ? "Publishing..." : "Publish"}</button>
                 <button type="button" onClick={closeModal} disabled={submitting}>Cancel</button>
               </div>

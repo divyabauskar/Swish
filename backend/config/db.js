@@ -1,7 +1,13 @@
 const { MongoClient } = require("mongodb");
 require("dotenv").config();
 
-const client = new MongoClient(process.env.MONGO_URL);
+const client = new MongoClient(process.env.MONGO_URL, {
+  maxPoolSize: 20,
+  minPoolSize: 2,
+  maxIdleTimeMS: 60_000,
+  serverSelectionTimeoutMS: 10_000,
+  connectTimeoutMS: 10_000,
+});
 let db;
 async function connectDB() {
   await client.connect();
@@ -10,10 +16,16 @@ async function connectDB() {
 
   await db.collection("posts").createIndex({ createdAt: -1 });
   await db.collection("posts").createIndex({ createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ authorId: 1, createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ poll: 1, archived: 1, createdAt: -1, _id: -1 });
   await db.collection("follows").createIndex({ followerId: 1, followingId: 1 }, { unique: true });
   await db.collection("follows").createIndex({ followingId: 1, status: 1 });
   await db.collection("follows").createIndex({ followerId: 1, status: 1 });
   await db.collection("notifications").createIndex({ recipientId: 1, createdAt: -1 });
+  await db.collection("campusGroups").createIndex({ "members.userId": 1, updatedAt: -1 });
+  await db.collection("campusGroupMessages").createIndex({ groupId: 1, createdAt: -1 });
+  await db.collection("campusMessages").createIndex({ createdAt: -1 });
+  await db.collection("confessions").createIndex({ createdAt: -1 });
 
   // post reports (teammate's feature, unchanged)
   await db.collection("reports").createIndex({ postId: 1, reporterId: 1 }, { unique: true });
@@ -37,6 +49,11 @@ function getUserCollec() {
   return db.collection("users");
 }
 
+async function pingDB() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.command({ ping: 1 });
+}
+
 function getPostCollec() {
   if (!db) throw new Error("Database not connected yet");
   return db.collection("posts");
@@ -55,6 +72,16 @@ function getNotifCollec() {
 function getCampusChatCollec() {
   if (!db) throw new Error("Database not connected yet");
   return db.collection("campusMessages");
+}
+
+function getCampusGroupCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("campusGroups");
+}
+
+function getCampusGroupMessageCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("campusGroupMessages");
 }
 
 function getConfessionCollec() {
@@ -81,11 +108,14 @@ function getUserReportCollec() {
 
 module.exports = {
   connectDB,
+  pingDB,
   getUserCollec,
   getPostCollec,
   getFollowCollec,
   getNotifCollec,
   getCampusChatCollec,
+  getCampusGroupCollec,
+  getCampusGroupMessageCollec,
   getConfessionCollec,
   getDigestCollec,
   getReportCollec,

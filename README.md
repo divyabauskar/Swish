@@ -25,6 +25,16 @@ Swish is a campus social app built with React, Express, Node.js, and MongoDB.
 
 The default frontend origin is `http://localhost:5173`. Set `FRONTEND_ORIGIN` if it differs.
 
+## Production deployment
+
+- Deploy the backend with `npm start` from `backend`. Set `MONGO_URL`, `JWT_SECRET`, `CAMPUS_EMAIL_DOMAINS`, SMTP values, `FRONTEND_ORIGIN` (the exact frontend origin; multiple origins may be comma-separated), and let the host provide `PORT`. Set `TRUST_PROXY_HOPS` only to the number of trusted reverse proxies in front of the app.
+- Deploy `frontend/Swish` as a static Vite site. Set `VITE_API_URL` to the public backend URL **before building** with `npm run build`. The production frontend intentionally fails clearly if this value is missing; it will not silently call `localhost`.
+- Configure the static host to rewrite unknown paths to `/index.html` so direct links and refreshes on React routes work.
+- Serve frontend and backend over HTTPS. For reliable iPhone/Safari sign-in, use frontend and backend hostnames under the same site (for example, `app.example.com` and `api.example.com`) instead of unrelated hosting domains; the backend uses secure credential cookies in production.
+- The backend exposes `GET /health` for deployment health checks; it returns 503 when MongoDB is not reachable.
+
+The frontend uses route-level lazy loading to keep the first download smaller, and mobile layouts account for iPhone safe areas and dynamic viewport height.
+
 ## Account verification and roles
 
 Students and faculty can register with an address whose domain exactly matches `CAMPUS_EMAIL_DOMAINS`. Swish emails a six-digit code that expires after 10 minutes; five incorrect attempts require a new code. Faculty accounts also require administrator approval. Admin is not a public signup role.

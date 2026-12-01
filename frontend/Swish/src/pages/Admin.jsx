@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
@@ -30,7 +31,7 @@ function AdminDashboard() {
     let params = {};
     if (studentDept) params.department = studentDept;
     if (studentStatus) params.status = studentStatus;
-    axios.get("http://localhost:3000/admin/students", { params, withCredentials: true })
+    axios.get(`${API_BASE_URL}/admin/students`, { params, withCredentials: true })
       .then((res) => setStudents(res.data))
       .catch((err) => showToast(getErrorMessage(err), "error"));
   };
@@ -39,7 +40,7 @@ function AdminDashboard() {
     let params = {};
     if (facultyDept) params.department = facultyDept;
     if (facultyStatus) params.status = facultyStatus;
-    axios.get("http://localhost:3000/admin/faculty", { params, withCredentials: true })
+    axios.get(`${API_BASE_URL}/admin/faculty`, { params, withCredentials: true })
       .then((res) => setFaculty(res.data))
       .catch((err) => showToast(getErrorMessage(err), "error"));
   };
@@ -50,7 +51,7 @@ function AdminDashboard() {
   let fetchReports = () => {
     setReportsLoading(true);
     axios
-      .get("http://localhost:3000/reports", { params: { status: "pending" }, withCredentials: true })
+      .get(`${API_BASE_URL}/reports`, { params: { status: "pending" }, withCredentials: true })
       .then((res) => {
         setReports(res.data || []);
         setReportsError("");
@@ -62,7 +63,7 @@ function AdminDashboard() {
   useEffect(() => {
     let active = true;
     axios
-      .get("http://localhost:3000/reports", { params: { status: "pending" }, withCredentials: true })
+      .get(`${API_BASE_URL}/reports`, { params: { status: "pending" }, withCredentials: true })
       .then((res) => {
         if (active) {
           setReports(res.data || []);
@@ -91,7 +92,7 @@ function AdminDashboard() {
     setReportActionId(report._id);
     axios
       .patch(
-        `http://localhost:3000/reports/${report._id}/review`,
+        `${API_BASE_URL}/reports/${report._id}/review`,
         { action },
         { withCredentials: true }
       )
@@ -107,7 +108,7 @@ function AdminDashboard() {
   };
 
   let approveFaculty = (id) => {
-    axios.patch(`http://localhost:3000/admin/approve/${id}`, {}, { withCredentials: true })
+    axios.patch(`${API_BASE_URL}/admin/approve/${id}`, {}, { withCredentials: true })
       .then(() => {
         fetchFaculty();
         showToast("Faculty approved", "success");
@@ -116,7 +117,7 @@ function AdminDashboard() {
   };
 
   let suspendUser = (id, isStudent) => {
-    axios.patch(`http://localhost:3000/admin/suspend/${id}`, {}, { withCredentials: true })
+    axios.patch(`${API_BASE_URL}/admin/suspend/${id}`, {}, { withCredentials: true })
       .then(() => {
         isStudent ? fetchStudents() : fetchFaculty();
         showToast("Account suspended", "success");
@@ -125,7 +126,7 @@ function AdminDashboard() {
   };
 
   let reactivateUser = (id, isStudent) => {
-    axios.patch(`http://localhost:3000/admin/reactivate/${id}`, {}, { withCredentials: true })
+    axios.patch(`${API_BASE_URL}/admin/reactivate/${id}`, {}, { withCredentials: true })
       .then(() => {
         isStudent ? fetchStudents() : fetchFaculty();
         showToast("Account reactivated", "success");
@@ -134,7 +135,7 @@ function AdminDashboard() {
   };
 
   let promoteUser = (id) => {
-    axios.patch(`http://localhost:3000/admin/promote/${id}`, {}, { withCredentials: true })
+    axios.patch(`${API_BASE_URL}/admin/promote/${id}`, {}, { withCredentials: true })
       .then(() => {
         fetchFaculty();
         showToast("Promoted to Admin", "success");
@@ -162,7 +163,7 @@ function AdminDashboard() {
 
     setSendingWarning(true);
     axios.post(
-      `http://localhost:3000/admin/warn/${warningTarget.id}`,
+      `${API_BASE_URL}/admin/warn/${warningTarget.id}`,
       { reason: warningReason.trim() },
       { withCredentials: true }
     )

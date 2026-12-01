@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './Form.css';
@@ -26,7 +27,7 @@ function Signup() {
     let handleSubmit = (event) => {
         event.preventDefault();
         if (verificationPending) {
-            axios.post("http://localhost:3000/verify-email", { email: email.trim().toLowerCase(), code: verificationCode })
+            axios.post(`${API_BASE_URL}/verify-email`, { email: email.trim().toLowerCase(), code: verificationCode })
                 .then((res) => {
                     showToast(res.data, "success");
                     setTimeout(() => nav("/login"), 1200);
@@ -40,7 +41,7 @@ function Signup() {
         }
         let obj = { fullname, email: email.trim().toLowerCase(), studentId, password, role, year, department };
         axios
-            .post("http://localhost:3000/register", obj)
+            .post(`${API_BASE_URL}/register`, obj)
             .then((res) => {
                 showToast(typeof res.data === "string" ? res.data : res.data.message || "Registered successfully", "success");
                 setVerificationPending(true);
@@ -123,7 +124,7 @@ function Signup() {
                     <label htmlFor="verificationCode">Verification code</label>
                     <input id="verificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))} required />
                     <button type="submit">Verify email</button>
-                    <button type="button" onClick={() => axios.post("http://localhost:3000/resend-verification", { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend code</button>
+                    <button type="button" onClick={() => axios.post(`${API_BASE_URL}/resend-verification`, { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend code</button>
                 </>}
                 <p className="form-footer">
                     Already have an account? <a href="/login">Log in</a>

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -12,7 +13,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
 
   const fetchNotifications = async () => {
     try {
-      const res = await axios.get('http://localhost:3000/notifications', { withCredentials: true });
+      const res = await axios.get(`${API_BASE_URL}/notifications`, { withCredentials: true });
       const data = res.data || [];
       setNotifications(data);
 
@@ -54,7 +55,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
     setActionLoading((prev) => ({ ...prev, [senderId]: 'accept' }));
     try {
       await axios.post(
-        `http://localhost:3000/follow/accept/${senderId}`,
+        `${API_BASE_URL}/follow/accept/${senderId}`,
         {},
         { withCredentials: true }
       );
@@ -79,7 +80,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
     setActionLoading((prev) => ({ ...prev, [senderId]: 'reject' }));
     try {
       await axios.post(
-        `http://localhost:3000/follow/reject/${senderId}`,
+        `${API_BASE_URL}/follow/reject/${senderId}`,
         {},
         { withCredentials: true }
       );
@@ -102,7 +103,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
 
   const handleMarkAllRead = async () => {
     try {
-      await axios.patch('http://localhost:3000/notifications/read-all', {}, { withCredentials: true });
+      await axios.patch(`${API_BASE_URL}/notifications/read-all`, {}, { withCredentials: true });
       setNotifications((prev) =>
         prev.map((n) => (n.status === 'unread' ? { ...n, status: 'read' } : n))
       );
@@ -154,6 +155,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
               const isWarning = notif.type === 'warning';
               const isFlag = notif.type === 'post_flagged' || notif.type === 'comment_flagged';
               const isUserReport = notif.type === 'user_reported';
+              const isChatMention = notif.type === 'chat_mention';
 
               return (
                 <div
@@ -166,6 +168,9 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                       if (isUserReport) {
                         onClose();
                         nav('/admin-dashboard');
+                        } else if (isChatMention) {
+                          onClose();
+                          nav('/campus-connect');
                       } else {
                         handleUserClick(notif.senderId);
                       }
@@ -215,6 +220,16 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                               {notif.commentText && (
                                 <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
                                   "{notif.commentText}"
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {isChatMention && (
+                            <>
+                              mentioned you in {notif.chatKind === 'group' ? <strong>{notif.groupName || 'a group chat'}</strong> : 'the campus lounge'}.
+                              {notif.messageText && (
+                                <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
+                                  "{notif.messageText}"
                                 </span>
                               )}
                             </>

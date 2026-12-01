@@ -1,11 +1,11 @@
+import { API_BASE_URL } from '../config/api';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import './SaveCollectionModal.css';
 
-const API = 'http://localhost:3000';
-
+const API = API_BASE_URL;
 export default function SaveCollectionModal({
   postId,
   postPreview,

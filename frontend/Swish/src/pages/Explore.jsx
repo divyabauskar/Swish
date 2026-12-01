@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -31,7 +32,7 @@ function Explore() {
   // Fetch current user profile
   useEffect(() => {
     axios
-      .get('http://localhost:3000/profile', { withCredentials: true })
+      .get(`${API_BASE_URL}/profile`, { withCredentials: true })
       .then((res) => { setProfile(res.data); setSavedPostIds((res.data.savedPostIds || []).map(String)); })
       .catch((err) => console.error('Error loading current user profile:', err));
   }, []);
@@ -43,7 +44,7 @@ function Explore() {
     setLoadingProfiles(true);
 
     axios
-      .get('http://localhost:3000/explore/trending', { withCredentials: true })
+      .get(`${API_BASE_URL}/explore/trending`, { withCredentials: true })
       .then((res) => {
         if (!isMounted) return;
         const data = res.data || {};
@@ -118,7 +119,7 @@ function Explore() {
     }));
 
     axios
-      .patch(`http://localhost:3000/post/${postId}/like`, {}, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
       .then((res) => {
         const { liked, likeCount } = res.data || {};
         if (typeof liked === 'boolean') {
@@ -151,7 +152,7 @@ function Explore() {
     setExpandedComments((prev) => ({ ...prev, [postId]: true }));
 
     axios
-      .post(`http://localhost:3000/post/${postId}/comment`, { text }, { withCredentials: true })
+      .post(`${API_BASE_URL}/post/${postId}/comment`, { text }, { withCredentials: true })
       .then((res) => {
         setCommentsByPost((prev) => ({
           ...prev,
@@ -170,7 +171,7 @@ function Explore() {
     }));
 
     axios
-      .delete(`http://localhost:3000/post/${postId}/comment/${commentId}`, { withCredentials: true })
+      .delete(`${API_BASE_URL}/post/${postId}/comment/${commentId}`, { withCredentials: true })
       .catch((err) => console.error('Error deleting comment:', err));
   };
 
@@ -190,7 +191,7 @@ function Explore() {
       if (currentStatus === 'none') {
         // Send follow request
         const res = await axios.post(
-          `http://localhost:3000/follow/${targetId}`,
+          `${API_BASE_URL}/follow/${targetId}`,
           {},
           { withCredentials: true }
         );
@@ -201,7 +202,7 @@ function Explore() {
       } else if (currentStatus === 'follow_back') {
         // Follow back
         await axios.post(
-          `http://localhost:3000/follow/back/${targetId}`,
+          `${API_BASE_URL}/follow/back/${targetId}`,
           {},
           { withCredentials: true }
         );
@@ -218,7 +219,7 @@ function Explore() {
         );
       } else if (currentStatus === 'requested' || currentStatus === 'following') {
         // Unfollow or cancel request
-        await axios.delete(`http://localhost:3000/unfollow/${targetId}`, { withCredentials: true });
+        await axios.delete(`${API_BASE_URL}/unfollow/${targetId}`, { withCredentials: true });
         setProfiles((prev) =>
           prev.map((u) =>
             u._id === targetId
@@ -408,7 +409,7 @@ function Explore() {
                   {post.images && post.images.length > 0 && (
                     <div className="ig-image-scroll">
                       {post.images.map((img, idx) => (
-                        <img key={idx} src={img} alt="" className="ig-image" />
+                        <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
                       ))}
                     </div>
                   )}

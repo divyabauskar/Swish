@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -25,19 +26,15 @@ const MyPosts = () => {
 
   useEffect(() => {
     let isMounted = true;
-    let profileData = null;
-
-    axios
-      .get('http://localhost:3000/profile', { withCredentials: true })
-      .then((profileRes) => {
+    Promise.all([
+      axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
+      axios.get(`${API_BASE_URL}/my/posts`, { withCredentials: true }),
+    ])
+      .then(([profileRes, postsRes]) => {
         if (!isMounted) return;
-        profileData = profileRes.data;
-        setProfile(profileRes.data);
-        setSavedPostIds((profileRes.data.savedPostIds || []).map(String));
-        return axios.get(`http://localhost:3000/users/${profileRes.data._id}/posts`, { withCredentials: true });
-      })
-      .then((postsRes) => {
-        if (!isMounted || !postsRes) return;
+        const profileData = profileRes.data;
+        setProfile(profileData);
+        setSavedPostIds((profileData.savedPostIds || []).map(String));
 
         const initialLiked = {};
         const initialCounts = {};
@@ -78,7 +75,7 @@ const MyPosts = () => {
     if (!window.confirm("Delete this post? This can't be undone.")) return;
 
     axios
-      .delete(`http://localhost:3000/post/${postId}`, { withCredentials: true })
+      .delete(`${API_BASE_URL}/post/${postId}`, { withCredentials: true })
       .then(() => {
         setPosts((prev) => prev.filter((p) => p._id !== postId));
         setOpenMenuId(null);
@@ -89,7 +86,7 @@ const MyPosts = () => {
 
   const handleArchive = (postId) => {
     axios
-      .patch(`http://localhost:3000/post/${postId}/archive`, {}, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/archive`, {}, { withCredentials: true })
       .then(() => {
         setPosts((prev) => prev.filter((p) => p._id !== postId));
         setOpenMenuId(null);
@@ -114,7 +111,7 @@ const MyPosts = () => {
     );
 
     axios
-      .patch(`http://localhost:3000/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
       .catch((err) => console.error('Error voting:', err));
   };
 
@@ -128,7 +125,7 @@ const MyPosts = () => {
     });
 
     axios
-      .patch(`http://localhost:3000/post/${postId}/like`, {}, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
       .catch((err) => {
         console.error('Error toggling like:', err);
         setLikedPosts((prev) => ({ ...prev, [postId]: isLiked }));
@@ -152,7 +149,7 @@ const MyPosts = () => {
     setExpandedComments((prev) => ({ ...prev, [postId]: true }));
 
     axios
-      .post(`http://localhost:3000/post/${postId}/comment`, { text }, { withCredentials: true })
+      .post(`${API_BASE_URL}/post/${postId}/comment`, { text }, { withCredentials: true })
       .then((res) => {
         setCommentsByPost((prev) => ({
           ...prev,
@@ -174,7 +171,7 @@ const MyPosts = () => {
     }));
 
     axios
-      .delete(`http://localhost:3000/post/${postId}/comment/${commentId}`, { withCredentials: true })
+      .delete(`${API_BASE_URL}/post/${postId}/comment/${commentId}`, { withCredentials: true })
       .catch((err) => {
         console.error('Error deleting comment:', err);
         showToast(getErrorMessage(err), 'error');
@@ -277,7 +274,7 @@ const MyPosts = () => {
                 {post.images && post.images.length > 0 && (
                   <div className="ig-image-scroll">
                     {post.images.map((img, idx) => (
-                      <img key={idx} src={img} alt="" className="ig-image" />
+                      <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
                     ))}
                   </div>
                 )}

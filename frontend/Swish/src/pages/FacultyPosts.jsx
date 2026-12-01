@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
@@ -19,7 +20,7 @@ function FacultyPosts() {
   };
 
   const loadPosts = () => {
-    axios.get('http://localhost:3000/faculty/posts', { withCredentials: true })
+    axios.get(`${API_BASE_URL}/faculty/posts`, { withCredentials: true })
       .then((res) => setPosts(res.data))
       .catch((err) => showToast(getErrorMessage(err), 'error'))
       .finally(() => setLoading(false));
@@ -47,8 +48,8 @@ function FacultyPosts() {
 
     setSubmittingFlag(true);
     const url = flagTarget.type === 'post'
-      ? `http://localhost:3000/post/${flagTarget.postId}/flag`
-      : `http://localhost:3000/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
+      ? `${API_BASE_URL}/post/${flagTarget.postId}/flag`
+      : `${API_BASE_URL}/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
 
     axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true })
       .then(() => {
@@ -121,7 +122,7 @@ function FacultyPosts() {
                 {post.images && post.images.length > 0 && (
                   <div className="ig-image-scroll">
                     {post.images.map((img, idx) => (
-                      <img key={idx} src={img} alt="" className="ig-image" />
+                      <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
                     ))}
                   </div>
                 )}

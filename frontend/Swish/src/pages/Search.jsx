@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -29,7 +30,7 @@ function Search() {
 
     debounceTimer.current = setTimeout(() => {
       axios
-        .get(`http://localhost:3000/users/search?q=${encodeURIComponent(trimmed)}`, {
+        .get(`${API_BASE_URL}/users/search?q=${encodeURIComponent(trimmed)}`, {
           withCredentials: true,
         })
         .then((res) => {
@@ -58,7 +59,7 @@ function Search() {
     try {
       if (currentStatus === 'none') {
         const res = await axios.post(
-          `http://localhost:3000/follow/${targetId}`,
+          `${API_BASE_URL}/follow/${targetId}`,
           {},
           { withCredentials: true }
         );
@@ -68,7 +69,7 @@ function Search() {
         );
       } else if (currentStatus === 'follow_back') {
         await axios.post(
-          `http://localhost:3000/follow/back/${targetId}`,
+          `${API_BASE_URL}/follow/back/${targetId}`,
           {},
           { withCredentials: true }
         );
@@ -84,7 +85,7 @@ function Search() {
           )
         );
       } else if (currentStatus === 'requested' || currentStatus === 'following') {
-        await axios.delete(`http://localhost:3000/unfollow/${targetId}`, { withCredentials: true });
+        await axios.delete(`${API_BASE_URL}/unfollow/${targetId}`, { withCredentials: true });
         setResults((prev) =>
           prev.map((u) =>
             u._id === targetId

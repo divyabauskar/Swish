@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../config/api';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import './Profile.css';
@@ -54,6 +55,7 @@ const ShowProfile = () => {
   const [modalListType, setModalListType] = useState(null); // 'followers' | 'following' | null
   const [userList, setUserList] = useState([]);
   const [loadingList, setLoadingList] = useState(false);
+  const fetchTokenRef = useRef(0);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -62,29 +64,27 @@ const ShowProfile = () => {
 
   // Fetch current user and target profile
   const fetchAllData = async () => {
+    const fetchToken = ++fetchTokenRef.current;
     setLoading(true);
     setBlockedByMe(false);
     setShowProfileMenu(false);
     try {
-      // 1. Fetch current logged-in user
-      const selfRes = await axios.get('http://localhost:3000/profile', { withCredentials: true });
+      const selfRequest = axios.get(`${API_BASE_URL}/profile`, { withCredentials: true });
+      const targetRequest = userId
+        ? axios.get(`${API_BASE_URL}/profile/${userId}`, { withCredentials: true })
+        : selfRequest;
+      const postsRequest = userId
+        ? axios.get(`${API_BASE_URL}/users/${userId}/posts`, { withCredentials: true }).catch((error) => ({ error }))
+        : axios.get(`${API_BASE_URL}/my/posts`, { withCredentials: true }).catch((error) => ({ error }));
+      const [selfRes, targetRes, postsRes] = await Promise.all([selfRequest, targetRequest, postsRequest]);
+      if (fetchToken !== fetchTokenRef.current) return;
       const selfData = selfRes.data;
       setCurrentUser(selfData);
 
       const selfId = selfData._id ? selfData._id.toString() : '';
       const isSelf = !userId || userId === selfId;
-      const targetId = isSelf ? selfId : userId;
 
-      // 2. Fetch target profile
-      let targetProfile = null;
-      if (isSelf) {
-        targetProfile = selfData;
-      } else {
-        const targetRes = await axios.get(`http://localhost:3000/profile/${targetId}`, {
-          withCredentials: true,
-        });
-        targetProfile = targetRes.data;
-      }
+      const targetProfile = targetRes.data;
 
       setProfile(targetProfile);
       setFollowerCount(Number(targetProfile.followerCount ?? targetProfile.followers ?? 0));
@@ -92,27 +92,25 @@ const ShowProfile = () => {
       setRelationshipStatus(targetProfile.relationshipStatus || (isSelf ? 'self' : 'none'));
       setPostsPrivate(false);
 
-      // 3. Fetch user's posts
-      try {
-        const postsRes = await axios.get(`http://localhost:3000/users/${targetId}/posts`, {
-          withCredentials: true,
-        });
-        setUserPosts(postsRes.data || []);
-      } catch (postsError) {
+      if (postsRes.error) {
         setUserPosts([]);
-        if (postsError.response?.status === 403) setPostsPrivate(true);
+        if (postsRes.error.response?.status === 403) setPostsPrivate(true);
+      } else {
+        setUserPosts(postsRes.data || []);
       }
     } catch (err) {
+      if (fetchToken !== fetchTokenRef.current) return;
       console.error('Error fetching profile:', err);
       showToast(getErrorMessage(err), 'error');
       setProfile(null);
     } finally {
-      setLoading(false);
+      if (fetchToken === fetchTokenRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchAllData();
+    return () => { fetchTokenRef.current += 1; };
   }, [userId]);
 
   const isOwnProfile =
@@ -132,7 +130,7 @@ const ShowProfile = () => {
     setActionLoading(true);
     try {
       await axios.post(
-        `http://localhost:3000/settings/blocked/${profile._id}`,
+        `${API_BASE_URL}/settings/blocked/${profile._id}`,
         {},
         { withCredentials: true }
       );
@@ -204,7 +202,7 @@ const ShowProfile = () => {
     setReportError('');
     try {
       await axios.post(
-        `http://localhost:3000/users/${profile._id}/report`,
+        `${API_BASE_URL}/users/${profile._id}/report`,
         { reason: reportReason, description: trimmedDesc },
         { withCredentials: true }
       );
@@ -230,7 +228,7 @@ const ShowProfile = () => {
     setActionLoading(true);
     try {
       const res = await axios.post(
-        `http://localhost:3000/follow/${profile._id}`,
+        `${API_BASE_URL}/follow/${profile._id}`,
         {},
         { withCredentials: true }
       );
@@ -249,7 +247,7 @@ const ShowProfile = () => {
     setActionLoading(true);
     try {
       const res = await axios.post(
-        `http://localhost:3000/follow/back/${profile._id}`,
+        `${API_BASE_URL}/follow/back/${profile._id}`,
         {},
         { withCredentials: true }
       );
@@ -275,7 +273,7 @@ const ShowProfile = () => {
 
     setActionLoading(true);
     try {
-      await axios.delete(`http://localhost:3000/unfollow/${profile._id}`, {
+      await axios.delete(`${API_BASE_URL}/unfollow/${profile._id}`, {
         withCredentials: true,
       });
       setRelationshipStatus('none');
@@ -300,8 +298,8 @@ const ShowProfile = () => {
     try {
       const endpoint =
         type === 'followers'
-          ? `http://localhost:3000/users/${profile._id}/followers`
-          : `http://localhost:3000/users/${profile._id}/following`;
+          ? `${API_BASE_URL}/users/${profile._id}/followers`
+          : `${API_BASE_URL}/users/${profile._id}/following`;
       const res = await axios.get(endpoint, { withCredentials: true });
       setUserList(res.data || []);
     } catch (err) {
@@ -365,7 +363,7 @@ const ShowProfile = () => {
     if (profile.role === 'Faculty') updates.append('department', department);
 
     try {
-      await axios.patch('http://localhost:3000/profile/update', updates, { withCredentials: true });
+      await axios.patch(`${API_BASE_URL}/profile/update`, updates, { withCredentials: true });
       await fetchAllData();
       closeEditModal();
       showToast('Profile updated successfully', 'success');
@@ -637,7 +635,7 @@ const ShowProfile = () => {
                     onClick={() => setSelectedPost(post)}
                   >
                     {hasImage ? (
-                      <img src={post.images[0]} alt="Post thumbnail" className="post-grid-img" />
+                      <img loading="lazy" decoding="async" src={post.images[0]} alt="Post thumbnail" className="post-grid-img" />
                     ) : (
                       <div className="post-grid-text-thumb">
                         <p>{post.caption ? post.caption.slice(0, 60) : 'Text Post'}</p>

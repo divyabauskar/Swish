@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -6,8 +7,7 @@ import SavePostButton from '../components/SavePostButton';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import './MyPosts.css';
 
-const API = 'http://localhost:3000';
-
+const API = API_BASE_URL;
 function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsChange, onError }) {
   return (
     <article className="ig-post settings-ig-post">
@@ -27,7 +27,7 @@ function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsCh
       {!!post.images?.length && (
         <div className="ig-image-scroll">
           {post.images.map((image, index) => (
-            <img key={index} src={image} alt="Post" className="ig-image" />
+            <img loading="lazy" decoding="async" key={index} src={image} alt="Post" className="ig-image" />
           ))}
         </div>
       )}

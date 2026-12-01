@@ -11,11 +11,14 @@ let multer = require("multer");
 let { ObjectId } = require("mongodb");
 let {
   connectDB,
+  pingDB,
   getUserCollec,
   getPostCollec,
   getFollowCollec,
   getNotifCollec,
   getCampusChatCollec,
+  getCampusGroupCollec,
+  getCampusGroupMessageCollec,
   getConfessionCollec,
   getReportCollec,
   getUserReportCollec,
@@ -34,7 +37,7 @@ const {
 
 let app = express();
 let SECRET = process.env.JWT_SECRET;
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
 if (!SECRET || SECRET.length < 32) throw new Error("JWT_SECRET must be configured with at least 32 characters");
 
 function campusDomains() {
@@ -69,15 +72,39 @@ async function emailVerificationCode(email, code) {
   });
 }
 
-app.use(express.json({ limit: "30mb" }));
-app.use(express.urlencoded({ limit: "30mb", extended: true }));
+app.disable("x-powered-by");
+const trustedProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || "0", 10);
+if (Number.isInteger(trustedProxyHops) && trustedProxyHops > 0) app.set("trust proxy", trustedProxyHops);
+app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ limit: "100kb", extended: true }));
 app.use(cookieParser());
-app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true, exposedHeaders: ["X-Has-More"] }));
+app.use(cors({ origin: FRONTEND_ORIGINS, credentials: true, exposedHeaders: ["X-Has-More"] }));
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (process.env.NODE_ENV === "production" && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const origin = req.get("origin");
+    if (!origin || !FRONTEND_ORIGINS.includes(origin)) return res.status(403).send("Request origin is not allowed.");
+  }
+  next();
+});
+
+app.get("/health", async (_req, res) => {
+  try {
+    await pingDB();
+    res.json({ status: "ok", database: "connected" });
+  } catch {
+    res.status(503).json({ status: "unavailable", database: "disconnected" });
+  }
+});
 
 const server = http.createServer(app);
 const io = new Server(server, {
+  // Chat attachments travel as Base64 data URLs, which are about 33% larger
+  // than the selected file. Allow the full 1.5 MB attachment plus protocol overhead.
+  maxHttpBufferSize: 3 * 1024 * 1024,
   cors: {
-    origin: FRONTEND_ORIGIN,
+    origin: FRONTEND_ORIGINS,
     credentials: true,
   },
 });
@@ -94,6 +121,10 @@ const profileImageUpload = createImageUpload(1024 * 1024, 1);
 // Socket.IO JWT cookie authentication
 io.use((socket, next) => {
   try {
+    const origin = socket.handshake.headers.origin;
+    if (process.env.NODE_ENV === "production" && (!origin || !FRONTEND_ORIGINS.includes(origin))) {
+      return next(new Error("Origin is not allowed"));
+    }
     const cookieHeader = socket.handshake.headers.cookie || "";
     const tokenCookie = cookieHeader
       .split("; ")
@@ -123,21 +154,29 @@ io.use((socket, next) => {
 io.on("connection", (socket) => {
   const chatRoom = `campus-${socket.user.role || "Student"}`;
   socket.join(chatRoom);
-  socket.on("campus_message", async (data) => {
+  socket.on("campus_message", async (data = {}, acknowledge = () => {}) => {
     try {
       const text = data?.text?.trim() || "";
       const image = data?.image || null;
-      if (!text && !image) return;
+      if (!text && !image) return acknowledge({ ok: false, message: "Write a message or attach an image first." });
+      if (image) {
+        const imageError = campusChatImageError(image);
+        if (imageError) return acknowledge({ ok: false, message: imageError });
+      }
 
       const userCollec = getUserCollec();
       const campusChatCollec = getCampusChatCollec();
 
       const senderUser = await userCollec.findOne({ _id: new ObjectId(socket.user.id) });
-      if (!senderUser) return;
+      if (!senderUser) return acknowledge({ ok: false, message: "Your account could not be verified. Please sign in again." });
       if (senderUser.accountStatus === "suspended") {
-        socket.emit("chat_error", "Your account is suspended and cannot send messages");
-        return;
+        return acknowledge({ ok: false, message: "Your account is suspended and cannot send messages." });
       }
+
+      const mentions = await resolveCampusMentions(data?.mentions, {
+        senderId: socket.user.id,
+        role: senderUser.role || socket.user.role,
+      });
 
       const newMessage = {
         senderId: new ObjectId(socket.user.id),
@@ -146,6 +185,7 @@ io.on("connection", (socket) => {
         senderRole: senderUser.role || "Student",
         text,
         image,
+        mentions,
         reactions: {},
         createdAt: new Date(),
       };
@@ -155,8 +195,11 @@ io.on("connection", (socket) => {
         ...newMessage,
         _id: result.insertedId,
       });
+      acknowledge({ ok: true });
+      await notifyCampusMentions(mentions, socket.user.id, senderUser, { kind: "lounge", name: `${senderUser.role || "Campus"} Campus Lounge` }, text);
     } catch (err) {
       console.error("CampusConnect message error:", err);
+      acknowledge({ ok: false, message: "The message couldn’t be saved. Please try again." });
     }
   });
 
@@ -244,6 +287,111 @@ io.on("connection", (socket) => {
       console.error("CampusConnect react error:", err);
     }
   });
+
+  socket.on("campus_group_join", async ({ groupId }, acknowledge = () => {}) => {
+    try {
+      if (!ObjectId.isValid(groupId)) return acknowledge({ ok: false, message: "Invalid group." });
+      const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id });
+      if (!group) return acknowledge({ ok: false, message: "You are not a member of this group." });
+      socket.join(`campus-group-${groupId}`);
+      acknowledge({ ok: true });
+    } catch {
+      acknowledge({ ok: false, message: "Could not open this group." });
+    }
+  });
+
+  socket.on("campus_group_leave_room", ({ groupId } = {}) => {
+    if (ObjectId.isValid(groupId)) socket.leave(`campus-group-${groupId}`);
+  });
+
+  socket.on("campus_group_message", async (data = {}, acknowledge = () => {}) => {
+    try {
+      const { groupId } = data;
+      if (!ObjectId.isValid(groupId)) return acknowledge({ ok: false, message: "This group chat is no longer available. Refresh and try again." });
+      const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id });
+      if (!group) return acknowledge({ ok: false, message: "You’re no longer a member of this group." });
+      const text = typeof data.text === "string" ? data.text.trim().slice(0, 2000) : "";
+      const image = data.image || null;
+      if (!text && !image) return acknowledge({ ok: false, message: "Write a message or attach an image first." });
+      if (image) {
+        const imageError = campusChatImageError(image);
+        if (imageError) return acknowledge({ ok: false, message: imageError });
+      }
+      const user = await getUserCollec().findOne({ _id: new ObjectId(socket.user.id) }, { projection: { fullname: 1, profilePhoto: 1, role: 1, accountStatus: 1 } });
+      if (!user) return acknowledge({ ok: false, message: "Your account could not be verified. Please sign in again." });
+      if (user.accountStatus === "suspended") return acknowledge({ ok: false, message: "Your account is suspended and cannot send messages." });
+      const mentions = await resolveCampusMentions(data.mentions, {
+        senderId: socket.user.id,
+        memberIds: group.members.map((member) => String(member.userId)),
+      });
+      const message = {
+        groupId,
+        senderId: socket.user.id,
+        senderName: user.fullname || "Campus user",
+        senderPhoto: user.profilePhoto || "",
+        senderRole: user.role || socket.user.role,
+        text,
+        image,
+        mentions,
+        reactions: {},
+        createdAt: new Date(),
+      };
+      await getCampusGroupCollec().updateOne({ _id: new ObjectId(groupId) }, { $set: { updatedAt: message.createdAt } });
+      const result = await getCampusGroupMessageCollec().insertOne(message);
+      io.to(`campus-group-${groupId}`).emit("campus_group_message", { ...message, _id: result.insertedId.toString() });
+      acknowledge({ ok: true });
+      await notifyCampusMentions(mentions, socket.user.id, user, { kind: "group", id: groupId, name: group.name }, text);
+    } catch (err) {
+      console.error("Campus group message error:", err);
+      acknowledge({ ok: false, message: "The message couldn’t be saved. Please try again." });
+    }
+  });
+
+  socket.on("campus_group_message_edit", async ({ groupId, messageId, text } = {}) => {
+    try {
+      const trimmed = typeof text === "string" ? text.trim().slice(0, 2000) : "";
+      if (!ObjectId.isValid(groupId) || !ObjectId.isValid(messageId) || !trimmed) return;
+      const isMember = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id }, { projection: { _id: 1 } });
+      if (!isMember) return;
+      const editedAt = new Date();
+      const result = await getCampusGroupMessageCollec().updateOne(
+        { _id: new ObjectId(messageId), groupId, senderId: socket.user.id, unsent: { $ne: true } },
+        { $set: { text: trimmed, editedAt } }
+      );
+      if (result.modifiedCount) io.to(`campus-group-${groupId}`).emit("campus_group_message_updated", { groupId, messageId, text: trimmed, editedAt });
+    } catch (err) { console.error("Campus group edit error:", err); }
+  });
+
+  socket.on("campus_group_message_unsend", async ({ groupId, messageId } = {}) => {
+    try {
+      if (!ObjectId.isValid(groupId) || !ObjectId.isValid(messageId)) return;
+      const isMember = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id }, { projection: { _id: 1 } });
+      if (!isMember) return;
+      const result = await getCampusGroupMessageCollec().updateOne(
+        { _id: new ObjectId(messageId), groupId, senderId: socket.user.id },
+        { $set: { text: "", image: null, unsent: true } }
+      );
+      if (result.modifiedCount) io.to(`campus-group-${groupId}`).emit("campus_group_message_removed", { groupId, messageId });
+    } catch (err) { console.error("Campus group unsend error:", err); }
+  });
+
+  socket.on("campus_group_message_react", async ({ groupId, messageId, emoji } = {}) => {
+    try {
+      const allowed = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
+      if (!ObjectId.isValid(groupId) || !ObjectId.isValid(messageId) || !allowed.includes(emoji)) return;
+      const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id }, { projection: { _id: 1 } });
+      if (!group) return;
+      const messages = getCampusGroupMessageCollec();
+      const message = await messages.findOne({ _id: new ObjectId(messageId), groupId, unsent: { $ne: true } });
+      if (!message) return;
+      const reactors = message.reactions || {};
+      const current = reactors[emoji] || [];
+      reactors[emoji] = current.includes(socket.user.id) ? current.filter((id) => id !== socket.user.id) : [...current, socket.user.id];
+      if (!reactors[emoji].length) delete reactors[emoji];
+      await messages.updateOne({ _id: message._id }, { $set: { reactions: reactors } });
+      io.to(`campus-group-${groupId}`).emit("campus_group_message_reactions", { groupId, messageId, reactions: reactors });
+    } catch (err) { console.error("Campus group reaction error:", err); }
+  });
 });
 
 async function auth(req, res, next) {
@@ -263,6 +411,285 @@ async function auth(req, res, next) {
     return res.status(401).send("Invalid or expired session");
   }
 }
+
+function createIpRateLimit({ windowMs, max }) {
+  const attempts = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    let entry = attempts.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      attempts.set(ip, entry);
+    }
+    if (entry.count >= max) {
+      res.set("Retry-After", String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000))));
+      return res.status(429).send("Too many attempts. Please wait a bit and try again.");
+    }
+    entry.count += 1;
+    if (attempts.size > 5000) {
+      for (const [key, value] of attempts) if (value.resetAt <= now) attempts.delete(key);
+    }
+    next();
+  };
+}
+
+const limitRegistration = createIpRateLimit({ windowMs: 60 * 60 * 1000, max: 10 });
+const limitVerification = createIpRateLimit({ windowMs: 15 * 60 * 1000, max: 12 });
+const limitResendCode = createIpRateLimit({ windowMs: 15 * 60 * 1000, max: 4 });
+const limitLogin = createIpRateLimit({ windowMs: 15 * 60 * 1000, max: 12 });
+
+function campusGroupRoom(groupId) { return `campus-group-${groupId}`; }
+
+function campusGroupMember(group, userId) {
+  return group?.members?.find((member) => String(member.userId) === String(userId));
+}
+
+async function campusGroupView(group) {
+  return (await campusGroupViews([group]))[0];
+}
+
+async function campusGroupViews(groups) {
+  const memberIds = [...new Set(groups.flatMap((group) => (group.members || []).map((member) => String(member.userId))).filter(ObjectId.isValid))].map((id) => new ObjectId(id));
+  const people = await getUserCollec().find({ _id: { $in: memberIds } }, {
+    projection: { fullname: 1, profilePhoto: 1, role: 1, department: 1, year: 1 },
+  }).toArray();
+  const peopleById = new Map(people.map((person) => [person._id.toString(), person]));
+  return groups.map((group) => ({
+    _id: group._id.toString(),
+    name: group.name,
+    createdBy: group.createdBy,
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+    members: (group.members || []).map((member) => {
+      const person = peopleById.get(String(member.userId));
+      return person ? {
+        userId: person._id.toString(),
+        fullname: person.fullname || "Campus user",
+        profilePhoto: person.profilePhoto || "",
+        role: person.role || "Student",
+        department: person.department || "",
+        year: person.year || "",
+        groupRole: member.groupRole,
+        joinedAt: member.joinedAt,
+      } : null;
+    }).filter(Boolean),
+  }));
+}
+
+async function emitCampusGroupChanged(groupId) {
+  const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId) });
+  if (!group) return;
+  const memberIds = new Set(group.members.map((member) => String(member.userId)));
+  const sockets = await io.fetchSockets();
+  for (const memberSocket of sockets) {
+    if (memberIds.has(String(memberSocket.data?.user?.id))) memberSocket.emit("campus_group_changed", { groupId });
+  }
+}
+
+async function evictCampusGroupMember(groupId, userId) {
+  const room = campusGroupRoom(groupId);
+  const sockets = await io.in(room).fetchSockets();
+  for (const memberSocket of sockets) {
+    if (String(memberSocket.data?.user?.id) === String(userId)) {
+      memberSocket.emit("campus_group_removed", { groupId });
+      memberSocket.leave(room);
+    }
+  }
+}
+
+app.get("/campus-groups", auth, async (req, res) => {
+  try {
+    const groups = await getCampusGroupCollec()
+      .find({ "members.userId": req.user.id })
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(await campusGroupViews(groups));
+  } catch (err) { res.status(500).send("Could not load your groups."); }
+});
+
+app.get("/campus-groups/people", auth, async (req, res) => {
+  try {
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (query.length < 2) return res.send([]);
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    const blocked = await getBlockedEitherWay(req.user.id);
+    const blockedIds = [...blocked].filter(ObjectId.isValid).map((id) => new ObjectId(id));
+    const people = await getUserCollec().find({
+      _id: { $nin: [new ObjectId(req.user.id), ...blockedIds] },
+      emailVerified: true,
+      accountStatus: { $nin: ["suspended", "pending"] },
+      role: { $in: ["Student", "Faculty", "Admin"] },
+      $or: [{ fullname: regex }, { email: regex }],
+    }, { projection: { fullname: 1, profilePhoto: 1, role: 1, department: 1, year: 1 } }).limit(20).toArray();
+    res.send(people.map((person) => ({
+      _id: person._id.toString(), fullname: person.fullname || "Campus user",
+      profilePhoto: person.profilePhoto || "", role: person.role || "Student",
+      department: person.department || "", year: person.year || "",
+    })));
+  } catch (err) { res.status(500).send("Could not search campus members."); }
+});
+
+app.get("/campus-chat/mentions", auth, async (req, res) => {
+  try {
+    const queryText = typeof req.query.q === "string" ? req.query.q.trim().replace(/^@/, "") : "";
+    if (queryText.length > 50) return res.send([]);
+    const escaped = queryText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const blocked = await getBlockedEitherWay(req.user.id);
+    const excluded = [new ObjectId(req.user.id), ...[...blocked].filter(ObjectId.isValid).map((id) => new ObjectId(id))];
+    const query = {
+      _id: { $nin: excluded },
+      emailVerified: true,
+      accountStatus: { $nin: ["suspended", "pending"] },
+    };
+    if (queryText) query.fullname = new RegExp(escaped, "i");
+    if (req.query.groupId) {
+      if (!ObjectId.isValid(req.query.groupId)) return res.status(400).send("Invalid group.");
+      const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(req.query.groupId), "members.userId": req.user.id }, { projection: { members: 1 } });
+      if (!group) return res.status(403).send("Only group members can mention people in this chat.");
+      query._id.$in = group.members.map((member) => member.userId).filter((id) => id !== req.user.id && !blocked.has(String(id)) && ObjectId.isValid(id)).map((id) => new ObjectId(id));
+      if (!query._id.$in.length) return res.send([]);
+    } else {
+      query.role = req.user.role;
+    }
+    const people = await getUserCollec().find(query, {
+      projection: { fullname: 1, profilePhoto: 1, role: 1, department: 1 },
+    }).limit(10).toArray();
+    res.send(people.map((person) => ({
+      _id: person._id.toString(), fullname: person.fullname || "Campus user",
+      profilePhoto: person.profilePhoto || "", role: person.role || "Student", department: person.department || "",
+    })));
+  } catch (err) { res.status(500).send("Could not find chat mentions."); }
+});
+
+app.post("/campus-groups", auth, async (req, res) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
+    const rawMemberIds = Array.isArray(req.body?.memberIds) ? req.body.memberIds : [];
+    const memberIds = [...new Set(rawMemberIds.map(String).filter((id) => ObjectId.isValid(id) && id !== req.user.id))];
+    if (name.length < 2 || name.length > 60) return res.status(400).send("Group names must be 2 to 60 characters long.");
+    if (!memberIds.length) return res.status(400).send("Choose at least one student or faculty member.");
+    if (memberIds.length > 49) return res.status(400).send("A group can have up to 50 members, including its creator.");
+    const eligible = await getUserCollec().find({
+      _id: { $in: memberIds.map((id) => new ObjectId(id)) },
+      emailVerified: true,
+      accountStatus: { $nin: ["suspended", "pending"] },
+      role: { $in: ["Student", "Faculty", "Admin"] },
+    }, { projection: { _id: 1 } }).toArray();
+    if (eligible.length !== memberIds.length) return res.status(400).send("One or more selected accounts are unavailable.");
+    const now = new Date();
+    const group = {
+      name,
+      createdBy: req.user.id,
+      members: [
+        { userId: req.user.id, groupRole: "admin", joinedAt: now },
+        ...memberIds.map((userId) => ({ userId, groupRole: "member", joinedAt: now })),
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const result = await getCampusGroupCollec().insertOne(group);
+    res.status(201).send(await campusGroupView({ ...group, _id: result.insertedId }));
+  } catch (err) { res.status(500).send("Could not create this group."); }
+});
+
+app.get("/campus-groups/:groupId/messages", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.groupId)) return res.status(400).send("Invalid group.");
+    const groupId = req.params.groupId;
+    const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": req.user.id }, { projection: { _id: 1 } });
+    if (!group) return res.status(403).send("Only group members can view this chat.");
+    const messages = await getCampusGroupMessageCollec().find({ groupId }).sort({ createdAt: -1 }).limit(60).toArray();
+    res.send(messages.reverse().map((message) => ({ ...message, _id: message._id.toString() })));
+  } catch (err) { res.status(500).send("Could not load group messages."); }
+});
+
+app.post("/campus-groups/:groupId/members", auth, async (req, res) => {
+  try {
+    const { groupId } = req.params;
+    if (!ObjectId.isValid(groupId)) return res.status(400).send("Invalid group.");
+    const groupCollec = getCampusGroupCollec();
+    const group = await groupCollec.findOne({ _id: new ObjectId(groupId) });
+    if (!group) return res.status(404).send("Group not found.");
+    if (campusGroupMember(group, req.user.id)?.groupRole !== "admin") return res.status(403).send("Only group admins can add members.");
+    const memberIds = [...new Set((Array.isArray(req.body?.memberIds) ? req.body.memberIds : []).map(String).filter((id) => ObjectId.isValid(id)))];
+    const newIds = memberIds.filter((id) => !campusGroupMember(group, id));
+    if (!newIds.length) return res.status(400).send("Choose at least one person who is not already in this group.");
+    if (group.members.length + newIds.length > 50) return res.status(400).send("A group can have up to 50 members.");
+    const eligible = await getUserCollec().find({
+      _id: { $in: newIds.map((id) => new ObjectId(id)) }, emailVerified: true,
+      accountStatus: { $nin: ["suspended", "pending"] }, role: { $in: ["Student", "Faculty", "Admin"] },
+    }, { projection: { _id: 1 } }).toArray();
+    if (eligible.length !== newIds.length) return res.status(400).send("One or more selected accounts are unavailable.");
+    await groupCollec.updateOne({ _id: group._id }, {
+      $push: { members: { $each: newIds.map((userId) => ({ userId, groupRole: "member", joinedAt: new Date() })) } },
+      $set: { updatedAt: new Date() },
+    });
+    await emitCampusGroupChanged(groupId);
+    res.send(await campusGroupView(await groupCollec.findOne({ _id: group._id })));
+  } catch (err) { res.status(500).send("Could not add those members."); }
+});
+
+app.patch("/campus-groups/:groupId/members/:userId", auth, async (req, res) => {
+  try {
+    const { groupId, userId } = req.params;
+    const nextRole = req.body?.groupRole;
+    if (!ObjectId.isValid(groupId) || !ObjectId.isValid(userId) || !["admin", "member"].includes(nextRole)) return res.status(400).send("Invalid member role update.");
+    const groups = getCampusGroupCollec();
+    const group = await groups.findOne({ _id: new ObjectId(groupId) });
+    if (!group) return res.status(404).send("Group not found.");
+    if (campusGroupMember(group, req.user.id)?.groupRole !== "admin") return res.status(403).send("Only group admins can change member roles.");
+    const target = campusGroupMember(group, userId);
+    if (!target) return res.status(404).send("That person is not in this group.");
+    if (target.groupRole === "admin" && nextRole === "member" && group.members.filter((member) => member.groupRole === "admin").length === 1) return res.status(400).send("Promote another member before removing the last group admin.");
+    await groups.updateOne({ _id: group._id, "members.userId": userId }, { $set: { "members.$.groupRole": nextRole, updatedAt: new Date() } });
+    await emitCampusGroupChanged(groupId);
+    res.send(await campusGroupView(await groups.findOne({ _id: group._id })));
+  } catch (err) { res.status(500).send("Could not update this member."); }
+});
+
+app.delete("/campus-groups/:groupId/members/:userId", auth, async (req, res) => {
+  try {
+    const { groupId, userId } = req.params;
+    if (!ObjectId.isValid(groupId) || !ObjectId.isValid(userId)) return res.status(400).send("Invalid group member.");
+    if (userId === req.user.id) return res.status(400).send("Use Leave group to remove yourself.");
+    const groups = getCampusGroupCollec();
+    const group = await groups.findOne({ _id: new ObjectId(groupId) });
+    if (!group) return res.status(404).send("Group not found.");
+    if (campusGroupMember(group, req.user.id)?.groupRole !== "admin") return res.status(403).send("Only group admins can remove members.");
+    const target = campusGroupMember(group, userId);
+    if (!target) return res.status(404).send("That person is not in this group.");
+    if (target.groupRole === "admin" && group.members.filter((member) => member.groupRole === "admin").length === 1) return res.status(400).send("Promote another member before removing the last group admin.");
+    await groups.updateOne({ _id: group._id }, { $pull: { members: { userId } }, $set: { updatedAt: new Date() } });
+    await evictCampusGroupMember(groupId, userId);
+    await emitCampusGroupChanged(groupId);
+    res.send(await campusGroupView(await groups.findOne({ _id: group._id })));
+  } catch (err) { res.status(500).send("Could not remove this member."); }
+});
+
+app.delete("/campus-groups/:groupId/leave", auth, async (req, res) => {
+  try {
+    const { groupId } = req.params;
+    if (!ObjectId.isValid(groupId)) return res.status(400).send("Invalid group.");
+    const groups = getCampusGroupCollec();
+    const group = await groups.findOne({ _id: new ObjectId(groupId) });
+    if (!group || !campusGroupMember(group, req.user.id)) return res.status(404).send("Group not found.");
+    const departingMember = campusGroupMember(group, req.user.id);
+    const admins = group.members.filter((member) => member.groupRole === "admin");
+    if (departingMember.groupRole === "admin" && admins.length === 1 && group.members.length > 1) return res.status(400).send("Promote another member to admin before leaving this group.");
+    if (group.members.length === 1) {
+      await groups.deleteOne({ _id: group._id });
+      await getCampusGroupMessageCollec().deleteMany({ groupId });
+    } else {
+      await groups.updateOne({ _id: group._id }, { $pull: { members: { userId: req.user.id } }, $set: { updatedAt: new Date() } });
+    }
+    await evictCampusGroupMember(groupId, req.user.id);
+    await emitCampusGroupChanged(groupId);
+    res.send({ ok: true });
+  } catch (err) { res.status(500).send("Could not leave this group."); }
+});
 
 function requireAdmin(req, res, next) {
   if (req.user.role !== "Admin") {
@@ -291,6 +718,24 @@ function validateImageDataUrl(value, maxBytes) {
   if (type === "png") return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   if (type === "gif") return bytes.subarray(0, 6).toString("ascii").match(/^GIF8[79]a$/) !== null;
   return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+}
+
+function campusChatImageError(value) {
+  const maxBytes = 1.5 * 1024 * 1024;
+  if (typeof value !== "string" || !/^data:image\//i.test(value)) {
+    return "The image couldn’t be read. Try selecting it again or choose another image.";
+  }
+  if (!/^data:image\/(jpeg|png|webp|gif);base64,/i.test(value)) {
+    return "This image format isn’t supported. Choose a JPG, PNG, GIF, or WebP image.";
+  }
+  const base64 = value.slice(value.indexOf(",") + 1);
+  if (base64.length > Math.ceil(maxBytes * 4 / 3) + 4) {
+    return "This image is larger than 1.5 MB. Choose a smaller image.";
+  }
+  if (!validateImageDataUrl(value, maxBytes)) {
+    return "The image file appears damaged or incomplete. Try another image.";
+  }
+  return null;
 }
 
 function imageFileToDataUrl(file, maxBytes) {
@@ -405,6 +850,44 @@ async function emitToRoomExcludingBlocked(chatRoom, senderId, eventName, payload
   }
 }
 
+async function resolveCampusMentions(rawMentions, { senderId, role, memberIds } = {}) {
+  const requested = [...new Set((Array.isArray(rawMentions) ? rawMentions : []).map(String)
+    .filter((id) => ObjectId.isValid(id) && id !== String(senderId)))].slice(0, 10);
+  if (!requested.length) return [];
+  const blocked = await getBlockedEitherWay(senderId);
+  const query = {
+    _id: { $in: requested.map((id) => new ObjectId(id)) },
+    emailVerified: true,
+    accountStatus: { $nin: ["suspended", "pending"] },
+  };
+  if (Array.isArray(memberIds)) query._id.$in = query._id.$in.filter((id) => memberIds.includes(id.toString()));
+  else query.role = role;
+  const users = await getUserCollec().find(query, { projection: { fullname: 1 } }).toArray();
+  return users.filter((user) => !blocked.has(user._id.toString())).map((user) => ({
+    userId: user._id.toString(), fullname: user.fullname || "Campus user",
+  }));
+}
+
+async function notifyCampusMentions(mentions, senderId, sender, room, messageText) {
+  await Promise.all((mentions || []).map(async (mention) => {
+    try {
+      await createNotificationIfNotBlocked({
+        recipientId: new ObjectId(mention.userId),
+        senderId: new ObjectId(senderId),
+        senderName: sender.fullname || "Campus user",
+        senderPhoto: sender.profilePhoto || "",
+        type: "chat_mention",
+        status: "unread",
+        chatKind: room.kind,
+        groupId: room.id,
+        groupName: room.name,
+        messageText: (messageText || "").slice(0, 180),
+        createdAt: new Date(),
+      });
+    } catch (err) { console.error("Campus chat mention notification error:", err.message); }
+  }));
+}
+
 async function canViewUserPosts(viewerId, author) {
   if (!author?.isPrivate || String(viewerId) === String(author._id)) return true;
   const follow = await getFollowCollec().findOne({
@@ -467,7 +950,7 @@ app.post("/confessions", auth, async (req, res) => {
   }
 });
 
-app.post("/register", async (req, res) => {
+app.post("/register", limitRegistration, async (req, res) => {
   try {
     const userCollec = getUserCollec();
     const { fullname, email, password, role, studentId, year, department } = req.body || {};
@@ -516,7 +999,7 @@ app.post("/register", async (req, res) => {
   }
 });
 
-app.post("/verify-email", async (req, res) => {
+app.post("/verify-email", limitVerification, async (req, res) => {
   try {
     const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
@@ -540,7 +1023,7 @@ app.post("/verify-email", async (req, res) => {
   }
 });
 
-app.post("/resend-verification", async (req, res) => {
+app.post("/resend-verification", limitResendCode, async (req, res) => {
   try {
     const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
     if (!isCampusEmail(email) || !smtpTransport()) return res.send("If the account needs verification, a code will be sent.");
@@ -559,7 +1042,7 @@ app.post("/resend-verification", async (req, res) => {
   }
 });
 
-app.post("/login", async (req, res) => {
+app.post("/login", limitLogin, async (req, res) => {
   try {
     const userCollec = getUserCollec();
     let { email, password } = req.body;
@@ -2366,20 +2849,21 @@ app.get("/users/:userId/following", auth, async (req, res) => {
   }
 });
 
-app.get("/users/:userId/posts", auth, async (req, res) => {
+app.get(["/users/:userId/posts", "/my/posts"], auth, async (req, res) => {
   try {
     const postCollec = getPostCollec();
+    const targetUserId = req.params.userId || req.user.id;
 
-    if (!ObjectId.isValid(req.params.userId)) {
+    if (!ObjectId.isValid(targetUserId)) {
       return res.status(400).send("Invalid user ID");
     }
 
     const blockedSet = await getBlockedEitherWay(req.user.id);
-    if (req.user.id !== req.params.userId && blockedSet.has(req.params.userId)) {
+    if (req.user.id !== targetUserId && blockedSet.has(targetUserId)) {
       return res.status(404).send("User not found");
     }
 
-    const targetId = new ObjectId(req.params.userId);
+    const targetId = new ObjectId(targetUserId);
     const author = await getUserCollec().findOne({ _id: targetId }, { projection: { isPrivate: 1 } });
     if (!author) return res.status(404).send("User not found");
     if (!(await canViewUserPosts(req.user.id, { ...author, _id: targetId }))) return res.status(403).send("This account is private. Follow the account to see its posts.");
@@ -3036,8 +3520,9 @@ app.use((err, _req, res, next) => {
 
 connectDB()
   .then(() => {
-    server.listen(3000, () => {
-      console.log("Server running on 3000");
+    const port = Number(process.env.PORT || 3000);
+    server.listen(port, () => {
+      console.log(`Server running on ${port}`);
       startDigestScheduler(digestDataAccess);
     });
   })

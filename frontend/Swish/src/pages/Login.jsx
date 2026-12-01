@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState } from 'react';
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -22,7 +23,7 @@ function Login() {
     let obj = { email: email.trim().toLowerCase(), password };
 
     axios
-      .post("http://localhost:3000/login", obj, { withCredentials: true })
+      .post(`${API_BASE_URL}/login`, obj, { withCredentials: true })
       .then((res) => {
         showToast(res.data.message || "Login successful", "success");
 
@@ -43,7 +44,7 @@ function Login() {
 
   let handleVerify = (event) => {
     event.preventDefault();
-    axios.post("http://localhost:3000/verify-email", { email: email.trim().toLowerCase(), code: verificationCode })
+    axios.post(`${API_BASE_URL}/verify-email`, { email: email.trim().toLowerCase(), code: verificationCode })
       .then((res) => {
         showToast(res.data, "success");
         setVerificationRequired(false);
@@ -89,7 +90,7 @@ function Login() {
           <input id="loginVerificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))} required />
         </>}
         <button type="submit">{verificationRequired ? "Verify email" : "Log In"}</button>
-        <button type="button" onClick={() => axios.post("http://localhost:3000/resend-verification", { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend verification code</button>
+        <button type="button" onClick={() => axios.post(`${API_BASE_URL}/resend-verification`, { email: email.trim().toLowerCase() }).then((res) => showToast(res.data, "success")).catch((err) => showToast(getErrorMessage(err), "error"))}>Resend verification code</button>
         <p className="form-footer">
           Don't have an account? <a href="/signup">Sign up</a>
         </p>

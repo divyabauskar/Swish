@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
@@ -5,8 +6,7 @@ import BottomNav from '../components/BottomNav';
 import '../components/Layout.css';
 import './Confessions.css';
 
-const API = 'http://localhost:3000/confessions';
-
+const API = `${API_BASE_URL}/confessions`;
 function Confessions() {
   const [confessions, setConfessions] = useState([]);
   const [draft, setDraft] = useState('');

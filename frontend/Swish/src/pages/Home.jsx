@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -51,19 +52,15 @@ function Home() {
 
   useEffect(() => {
     let isMounted = true;
-    let profileData = null;
-
-    axios
-      .get('http://localhost:3000/profile', { withCredentials: true })
-      .then((profileRes) => {
+    Promise.all([
+      axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
+      axios.get(`${API_BASE_URL}/post`, { params: { limit: FEED_PAGE_SIZE, page: 0 }, withCredentials: true }),
+    ])
+      .then(([profileRes, postsRes]) => {
         if (!isMounted) return;
-        profileData = profileRes.data;
-        setProfile(profileRes.data);
-        setSavedPostIds((profileRes.data.savedPostIds || []).map(String));
-        return axios.get('http://localhost:3000/post', { params: { limit: FEED_PAGE_SIZE, page: 0 }, withCredentials: true });
-      })
-      .then((postsRes) => {
-        if (!isMounted || !postsRes) return;
+        const profileData = profileRes.data;
+        setProfile(profileData);
+        setSavedPostIds((profileData.savedPostIds || []).map(String));
 
         const initialLiked = {};
         const initialCounts = {};
@@ -103,7 +100,7 @@ function Home() {
       }
     } else {
       axios
-        .get('http://localhost:3000/explore/digest', { withCredentials: true })
+        .get(`${API_BASE_URL}/explore/digest`, { withCredentials: true })
         .then((res) => {
           if (!isMounted || !res.data?.digest) return;
           const liveDigest = res.data.digest;
@@ -115,7 +112,7 @@ function Home() {
                 setShowPulseModal(true);
                 axios
                   .post(
-                    'http://localhost:3000/explore/digest/seen',
+                    `${API_BASE_URL}/explore/digest/seen`,
                     { weekKey: liveDigest.weekKey },
                     { withCredentials: true }
                   )
@@ -150,7 +147,7 @@ function Home() {
     );
 
     axios
-      .patch(`http://localhost:3000/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
       .catch((err) => console.error('Error voting:', err));
   };
 
@@ -164,7 +161,7 @@ function Home() {
     });
 
     axios
-      .patch(`http://localhost:3000/post/${postId}/like`, {}, { withCredentials: true })
+      .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
       .catch((err) => {
         console.error('Error toggling like:', err);
         setLikedPosts((prev) => ({ ...prev, [postId]: isLiked }));
@@ -184,7 +181,7 @@ function Home() {
     setExpandedComments((prev) => ({ ...prev, [postId]: true }));
 
     axios
-      .post(`http://localhost:3000/post/${postId}/comment`, { text }, { withCredentials: true })
+      .post(`${API_BASE_URL}/post/${postId}/comment`, { text }, { withCredentials: true })
       .then((res) => {
         setCommentsByPost((prev) => ({
           ...prev,
@@ -203,7 +200,7 @@ function Home() {
     }));
 
     axios
-      .delete(`http://localhost:3000/post/${postId}/comment/${commentId}`, { withCredentials: true })
+      .delete(`${API_BASE_URL}/post/${postId}/comment/${commentId}`, { withCredentials: true })
       .catch((err) => console.error('Error deleting comment:', err));
   };
 
@@ -233,10 +230,10 @@ function Home() {
     setSubmittingFlag(true);
     const isUserReport = flagTarget.type === 'post' && !canModerate;
     const url = isUserReport
-      ? `http://localhost:3000/post/${flagTarget.postId}/report`
+      ? `${API_BASE_URL}/post/${flagTarget.postId}/report`
       : flagTarget.type === 'post'
-        ? `http://localhost:3000/post/${flagTarget.postId}/flag`
-        : `http://localhost:3000/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
+        ? `${API_BASE_URL}/post/${flagTarget.postId}/flag`
+        : `${API_BASE_URL}/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
 
     (isUserReport ? axios.post(url, { reason: flagReason.trim() }, { withCredentials: true }) : axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true }))
       .then(() => {
@@ -272,7 +269,7 @@ function Home() {
     setLoadingMorePosts(true);
     const nextPage = feedPage + 1;
     try {
-      const { data, headers } = await axios.get('http://localhost:3000/post', { params: { limit: FEED_PAGE_SIZE, page: nextPage }, withCredentials: true });
+      const { data, headers } = await axios.get(`${API_BASE_URL}/post`, { params: { limit: FEED_PAGE_SIZE, page: nextPage }, withCredentials: true });
       setPosts((current) => [...current, ...data]);
       setLikedPosts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, (post.likes || []).some((id) => String(id) === String(profile?._id))])) }));
       setLikeCounts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])) }));

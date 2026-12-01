@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config/api';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -5,8 +6,7 @@ import BottomNav from '../components/BottomNav';
 import './MyPosts.css';
 import '../components/Layout.css';
 
-const API = 'http://localhost:3000';
-
+const API = API_BASE_URL;
 export default function Events() {
   const nav = useNavigate();
   const [events, setEvents] = useState([]);
@@ -65,7 +65,7 @@ export default function Events() {
             {post.authorPhoto ? <img src={post.authorPhoto} alt="" className="ig-avatar"/> : <div className="ig-avatar ig-avatar-placeholder">{(post.authorName || 'U').charAt(0).toUpperCase()}</div>}
             <div className="ig-header-text"><p className="ig-username">{post.authorName || 'Campus user'}</p>{post.location && <p className="ig-location">📍 {post.location}</p>}</div>
           </div>
-          {!!post.images?.length && <div className="ig-image-scroll">{post.images.map((image,index)=><img key={index} src={image} alt="Event suggestion" className="ig-image"/>)}</div>}
+          {!!post.images?.length && <div className="ig-image-scroll">{post.images.map((image,index)=><img loading="lazy" decoding="async" key={index} src={image} alt="Event suggestion" className="ig-image"/>)}</div>}
           <div className="ig-post-body">
             {post.caption && <p className="ig-caption"><strong>{post.authorName}</strong> {post.caption}</p>}
             <div className="wa-poll"><p className="wa-poll-question">{post.poll.question}</p><div className="wa-poll-options">
