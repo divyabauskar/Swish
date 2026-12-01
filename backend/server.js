@@ -26,6 +26,11 @@ const digestRouter = require("./routes/digest");
 const { invalidateLiveDigest } = require("./services/digest/revalidation");
 const { startDigestScheduler } = require("./services/digest/scheduler");
 const digestDataAccess = require("./services/digest/dataAccess");
+const {
+  normalizeCollectionName,
+  hasDuplicateCollectionName,
+  buildSavedCollectionsPayload,
+} = require("./services/savedCollections");
 
 let app = express();
 let SECRET = process.env.JWT_SECRET;
@@ -802,15 +807,256 @@ app.delete("/settings/blocked/:userId", auth, async (req, res) => {
   }
 });
 
+async function ensurePostCanBeSaved(postIdStr, viewerId) {
+  if (!ObjectId.isValid(postIdStr)) {
+    return { ok: false, status: 400, message: "Invalid post ID" };
+  }
+  const postId = new ObjectId(postIdStr);
+  const post = await getPostCollec().findOne({ _id: postId });
+  if (!post) {
+    return { ok: false, status: 404, message: "Post not found" };
+  }
+  if (!(await canViewPost(viewerId, post))) {
+    return { ok: false, status: 403, message: "Follow this private account to save its posts." };
+  }
+  const blockedSet = await getBlockedEitherWay(viewerId);
+  if (post.authorId && blockedSet.has(String(post.authorId))) {
+    return { ok: false, status: 403, message: "Cannot interact with this post" };
+  }
+  return { ok: true, postId, post };
+}
+
+async function getUserSavedCollectionsPayload(viewerId) {
+  const userObjId = new ObjectId(viewerId);
+  const user = await getUserCollec().findOne(
+    { _id: userObjId },
+    { projection: { savedPostIds: 1, savedCollections: 1 } }
+  );
+  const allIdSet = new Set();
+  for (const rawId of user?.savedPostIds || []) {
+    if (ObjectId.isValid(rawId)) allIdSet.add(String(rawId));
+  }
+  for (const col of user?.savedCollections || []) {
+    for (const rawId of col?.postIds || []) {
+      if (ObjectId.isValid(rawId)) allIdSet.add(String(rawId));
+    }
+  }
+  const objectIds = [...allIdSet].map((id) => new ObjectId(id));
+  const posts = objectIds.length
+    ? await getPostCollec().find({ _id: { $in: objectIds } }).sort({ createdAt: -1 }).toArray()
+    : [];
+  const visiblePosts = await filterPostsForViewer(posts, viewerId);
+  return buildSavedCollectionsPayload(user, visiblePosts);
+}
+
 app.get("/settings/posts/:kind", auth, async (req, res) => {
-  const id = new ObjectId(req.user.id);
-  const user = await getUserCollec().findOne({ _id: id });
-  let filter;
-  if (req.params.kind === "liked") filter = { likes: { $in: [id, req.user.id] } };
-  else if (req.params.kind === "saved") filter = { _id: { $in: (user?.savedPostIds || []).map((x) => ObjectId.isValid(x) ? new ObjectId(x) : x) } };
-  else return res.status(404).send("Unknown collection");
-  const posts = await getPostCollec().find(filter).sort({ createdAt: -1 }).limit(100).toArray();
-  res.send(await filterPostsForViewer(posts, req.user.id));
+  try {
+    const id = new ObjectId(req.user.id);
+    const user = await getUserCollec().findOne({ _id: id });
+    let filter;
+    if (req.params.kind === "liked") {
+      filter = { likes: { $in: [id, req.user.id] } };
+    } else if (req.params.kind === "saved") {
+      const collectionId = req.query.collectionId;
+      let targetIds;
+      if (collectionId && collectionId !== "all") {
+        if (!ObjectId.isValid(collectionId)) {
+          return res.status(400).send("Invalid collection ID");
+        }
+        const collection = (user?.savedCollections || []).find(
+          (col) => String(col._id) === String(collectionId)
+        );
+        if (!collection) {
+          return res.status(404).send("Collection not found");
+        }
+        targetIds = collection.postIds || [];
+      } else {
+        targetIds = user?.savedPostIds || [];
+      }
+      filter = {
+        _id: { $in: targetIds.map((x) => (ObjectId.isValid(x) ? new ObjectId(x) : x)) },
+      };
+    } else {
+      return res.status(404).send("Unknown collection");
+    }
+    const posts = await getPostCollec().find(filter).sort({ createdAt: -1 }).limit(100).toArray();
+    res.send(await filterPostsForViewer(posts, req.user.id));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get("/saved/collections", auth, async (req, res) => {
+  try {
+    const payload = await getUserSavedCollectionsPayload(req.user.id);
+    res.send(payload);
+  } catch {
+    res.status(500).send("Could not load saved collections.");
+  }
+});
+
+app.post("/saved/collections", auth, async (req, res) => {
+  try {
+    const validation = normalizeCollectionName(req.body?.name);
+    if (!validation.valid) return res.status(400).send(validation.error);
+
+    const userId = new ObjectId(req.user.id);
+    const user = await getUserCollec().findOne(
+      { _id: userId },
+      { projection: { savedCollections: 1 } }
+    );
+    if (hasDuplicateCollectionName(user?.savedCollections || [], validation.name)) {
+      return res.status(409).send("A collection with this name already exists.");
+    }
+
+    let postObjId = null;
+    if (req.body?.postId !== undefined && req.body?.postId !== null && req.body?.postId !== "") {
+      const check = await ensurePostCanBeSaved(req.body.postId, req.user.id);
+      if (!check.ok) return res.status(check.status).send(check.message);
+      postObjId = check.postId;
+    }
+
+    const now = new Date();
+    const newCollection = {
+      _id: new ObjectId(),
+      name: validation.name,
+      postIds: postObjId ? [postObjId] : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const updateDoc = { $push: { savedCollections: newCollection } };
+    if (postObjId) {
+      updateDoc.$addToSet = { savedPostIds: postObjId };
+    }
+
+    await getUserCollec().updateOne({ _id: userId }, updateDoc);
+    const payload = await getUserSavedCollectionsPayload(req.user.id);
+    const created = payload.collections.find((c) => c._id === String(newCollection._id));
+    res.status(201).send({
+      collection: created || {
+        ...newCollection,
+        _id: String(newCollection._id),
+        postIds: newCollection.postIds.map(String),
+        postCount: newCollection.postIds.length,
+        coverImages: [],
+        coverText: "",
+      },
+      ...payload,
+    });
+  } catch {
+    res.status(500).send("Could not create saved collection.");
+  }
+});
+
+app.patch("/saved/collections/:collectionId", auth, async (req, res) => {
+  try {
+    const { collectionId } = req.params;
+    if (!ObjectId.isValid(collectionId)) return res.status(400).send("Invalid collection ID");
+
+    const validation = normalizeCollectionName(req.body?.name);
+    if (!validation.valid) return res.status(400).send(validation.error);
+
+    const userId = new ObjectId(req.user.id);
+    const user = await getUserCollec().findOne(
+      { _id: userId },
+      { projection: { savedCollections: 1 } }
+    );
+    const exists = (user?.savedCollections || []).some(
+      (col) => String(col._id) === String(collectionId)
+    );
+    if (!exists) return res.status(404).send("Collection not found");
+
+    if (hasDuplicateCollectionName(user?.savedCollections || [], validation.name, collectionId)) {
+      return res.status(409).send("A collection with this name already exists.");
+    }
+
+    await getUserCollec().updateOne(
+      { _id: userId, "savedCollections._id": new ObjectId(collectionId) },
+      {
+        $set: {
+          "savedCollections.$.name": validation.name,
+          "savedCollections.$.updatedAt": new Date(),
+        },
+      }
+    );
+    res.send(await getUserSavedCollectionsPayload(req.user.id));
+  } catch {
+    res.status(500).send("Could not rename collection.");
+  }
+});
+
+app.delete("/saved/collections/:collectionId", auth, async (req, res) => {
+  try {
+    const { collectionId } = req.params;
+    if (!ObjectId.isValid(collectionId)) return res.status(400).send("Invalid collection ID");
+
+    const userId = new ObjectId(req.user.id);
+    const result = await getUserCollec().updateOne(
+      { _id: userId },
+      { $pull: { savedCollections: { _id: new ObjectId(collectionId) } } }
+    );
+    if (!result.matchedCount) return res.status(404).send("Collection not found");
+
+    res.send(await getUserSavedCollectionsPayload(req.user.id));
+  } catch {
+    res.status(500).send("Could not delete collection.");
+  }
+});
+
+app.patch("/saved/collections/:collectionId/posts/:postId", auth, async (req, res) => {
+  try {
+    const { collectionId, postId } = req.params;
+    if (!ObjectId.isValid(collectionId)) return res.status(400).send("Invalid collection ID");
+
+    const check = await ensurePostCanBeSaved(postId, req.user.id);
+    if (!check.ok) return res.status(check.status).send(check.message);
+
+    const userId = new ObjectId(req.user.id);
+    const colObjId = new ObjectId(collectionId);
+    const user = await getUserCollec().findOne(
+      { _id: userId },
+      { projection: { savedCollections: 1 } }
+    );
+    const collection = (user?.savedCollections || []).find(
+      (col) => String(col._id) === String(colObjId)
+    );
+    if (!collection) return res.status(404).send("Collection not found");
+
+    const currentlyIn = (collection.postIds || []).some((id) => String(id) === String(check.postId));
+    const action = req.body?.action;
+    const shouldAdd = action === "add" ? true : action === "remove" ? false : !currentlyIn;
+
+    if (shouldAdd) {
+      await getUserCollec().updateOne(
+        { _id: userId, "savedCollections._id": colObjId },
+        {
+          $addToSet: {
+            "savedCollections.$.postIds": check.postId,
+            savedPostIds: check.postId,
+          },
+          $set: { "savedCollections.$.updatedAt": new Date() },
+        }
+      );
+    } else {
+      await getUserCollec().updateOne(
+        { _id: userId, "savedCollections._id": colObjId },
+        {
+          $pull: { "savedCollections.$.postIds": { $in: [check.postId, check.postId.toString()] } },
+          $set: { "savedCollections.$.updatedAt": new Date() },
+        }
+      );
+    }
+
+    const payload = await getUserSavedCollectionsPayload(req.user.id);
+    res.send({
+      inCollection: shouldAdd,
+      saved: payload.savedPostIds.includes(String(check.postId)),
+      ...payload,
+    });
+  } catch {
+    res.status(500).send("Could not update saved collection.");
+  }
 });
 
 app.get("/admin/students", auth, requireFacultyOrAdmin, async (req, res) => {
@@ -1575,26 +1821,46 @@ app.patch("/post/:id/like", auth, async (req, res) => {
 
 app.patch("/post/:id/save", auth, async (req, res) => {
   try {
-    if (!ObjectId.isValid(req.params.id)) return res.status(400).send("Invalid post ID");
-    const postId = new ObjectId(req.params.id);
-    const post = await getPostCollec().findOne({ _id: postId });
-    if (!post) return res.status(404).send("Post not found");
-    if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to save its posts.");
+    const check = await ensurePostCanBeSaved(req.params.id, req.user.id);
+    if (!check.ok) return res.status(check.status).send(check.message);
 
-    const blockedSet = await getBlockedEitherWay(req.user.id);
-    if (post.authorId && blockedSet.has(String(post.authorId))) {
-      return res.status(403).send("Cannot interact with this post");
-    }
-
+    const postId = check.postId;
     const userId = new ObjectId(req.user.id);
-    const user = await getUserCollec().findOne({ _id: userId }, { projection: { savedPostIds: 1 } });
+    const user = await getUserCollec().findOne(
+      { _id: userId },
+      { projection: { savedPostIds: 1, savedCollections: 1 } }
+    );
     const wasSaved = (user?.savedPostIds || []).some((id) => String(id) === String(postId));
-    if (wasSaved) {
-      await getUserCollec().updateOne({ _id: userId }, { $pull: { savedPostIds: { $in: [postId, postId.toString()] } } });
+    const shouldSave =
+      typeof req.body?.saved === "boolean" ? req.body.saved : !wasSaved;
+
+    if (!shouldSave) {
+      await getUserCollec().updateOne(
+        { _id: userId },
+        { $pull: { savedPostIds: { $in: [postId, postId.toString()] } } }
+      );
+      if (Array.isArray(user?.savedCollections) && user.savedCollections.length > 0) {
+        await getUserCollec().updateOne(
+          { _id: userId, savedCollections: { $exists: true, $type: "array" } },
+          {
+            $pull: {
+              "savedCollections.$[].postIds": { $in: [postId, postId.toString()] },
+            },
+          }
+        );
+      }
     } else {
-      await getUserCollec().updateOne({ _id: userId }, { $addToSet: { savedPostIds: postId } });
+      await getUserCollec().updateOne(
+        { _id: userId },
+        { $addToSet: { savedPostIds: postId } }
+      );
     }
-    res.send({ saved: !wasSaved });
+
+    const payload = await getUserSavedCollectionsPayload(req.user.id);
+    res.send({
+      saved: shouldSave,
+      ...payload,
+    });
   } catch {
     res.status(500).send("Could not update the saved post.");
   }

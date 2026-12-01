@@ -433,7 +433,7 @@ function Explore() {
                         <span className="ig-action-count">{comments.length}</span>
                       )}
                     </button>
-                    <SavePostButton postId={post._id} initialSaved={savedPostIds.includes(String(post._id))} onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))} onError={(err) => setSaveError(err.response?.data || 'Could not update saved posts.')} />
+                    <SavePostButton postId={post._id} initialSaved={savedPostIds.includes(String(post._id))} postPreview={{ image: post.images?.[0], caption: post.caption }} onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))} onError={(err) => setSaveError(err.response?.data || 'Could not update saved posts.')} />
                   </div>
 
                   {likeCount > 0 && (
