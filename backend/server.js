@@ -22,6 +22,10 @@ let {
   getConfessionCollec,
   getReportCollec,
   getUserReportCollec,
+  getStoryCollec,
+  getStoryViewCollec,
+  getStoryLikeCollec,
+  getStoryCommentCollec,
 } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -29,6 +33,9 @@ const digestRouter = require("./routes/digest");
 const { invalidateLiveDigest } = require("./services/digest/revalidation");
 const { startDigestScheduler } = require("./services/digest/scheduler");
 const digestDataAccess = require("./services/digest/dataAccess");
+const { createDiskStoryStorage } = require("./services/storyStorage");
+const { startStoryCleanupScheduler } = require("./services/storyService");
+const { createStoriesRouter } = require("./routes/stories");
 const {
   normalizeCollectionName,
   hasDuplicateCollectionName,
@@ -3509,6 +3516,24 @@ app.patch("/reports/:reportId/review", auth, requireFacultyOrAdmin, async (req, 
     res.status(500).send(err.message);
   }
 });
+const storyStorage = createDiskStoryStorage();
+app.use(
+  "/stories",
+  createStoriesRouter({
+    auth,
+    getUserCollec,
+    getFollowCollec,
+    getStoryCollec,
+    getStoryViewCollec,
+    getStoryLikeCollec,
+    getStoryCommentCollec,
+    getNotifCollec,
+    getBlockedEitherWay,
+    createNotificationIfNotBlocked,
+    storage: storyStorage,
+  })
+);
+
 app.use((err, _req, res, next) => {
   if (res.headersSent) return next(err);
   if (err instanceof multer.MulterError) {
@@ -3524,6 +3549,13 @@ connectDB()
     server.listen(port, () => {
       console.log(`Server running on ${port}`);
       startDigestScheduler(digestDataAccess);
+      startStoryCleanupScheduler({
+        getStoryCollec,
+        getStoryViewCollec,
+        getStoryLikeCollec,
+        getStoryCommentCollec,
+        storage: storyStorage,
+      });
     });
   })
   .catch((err) => {

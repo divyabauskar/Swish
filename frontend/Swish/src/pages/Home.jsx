@@ -1,23 +1,39 @@
 import { API_BASE_URL } from '../config/api';
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
 import BottomNav from '../components/BottomNav';
 import CampusPulseCard from '../components/CampusPulseCard';
 import CampusPulseModal from '../components/CampusPulseModal';
 import SavePostButton from '../components/SavePostButton';
+import StoryCreatorModal from '../components/StoryCreatorModal';
+import StoryViewerModal from '../components/StoryViewerModal';
 import { getPreviewDigestFromUrl } from '../components/digestPreviewFixtures';
 import '../components/Layout.css';
+import '../components/Stories.css';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 
 
 const FEED_PAGE_SIZE = 10;
 
+function dedupeStoryGroups(groups, currentUserId) {
+  const seenIds = new Set();
+  const ownId = currentUserId ? String(currentUserId) : null;
+  const result = [];
+  for (const group of Array.isArray(groups) ? groups : []) {
+    const uid = group?.user?._id ? String(group.user._id) : null;
+    if (!uid || uid === ownId || seenIds.has(uid)) continue;
+    seenIds.add(uid);
+    result.push(group);
+  }
+  return result;
+}
+
 function Home() {
   const nav = useNavigate();
-  let stories = ["Coding Club", "Aarav", "Drama Soc", "Debate"];
+  const location = useLocation();
 
   const [digest, setDigest] = useState(null);
   const [showPulseModal, setShowPulseModal] = useState(false);
@@ -43,15 +59,74 @@ function Home() {
   const [submittingFlag, setSubmittingFlag] = useState(false);
   const [toast, setToast] = useState({ message: '', type: '' });
 
+  // ---- Stories state ----
+  const [storiesLoading, setStoriesLoading] = useState(true);
+  const [ownStoryGroup, setOwnStoryGroup] = useState(null);
+  const [followedStoryGroups, setFollowedStoryGroups] = useState([]);
+  const [storyConfig, setStoryConfig] = useState(null);
+  const [showStoryCreator, setShowStoryCreator] = useState(false);
+  const [viewerState, setViewerState] = useState(null);
+
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast({ message: '', type: '' }), 3000);
   };
 
+  const loadStories = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/stories`, { withCredentials: true });
+      const own = res.data?.ownGroup || null;
+      const ownId = own?.user?._id || res.data?.currentUser?._id;
+      setStoryConfig(res.data?.config || null);
+      setOwnStoryGroup(own);
+      setFollowedStoryGroups(
+        dedupeStoryGroups(res.data?.followedGroups, ownId)
+      );
+    } catch {
+      // Keep Home usable even if stories fail to load
+    } finally {
+      setStoriesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadStories();
+      }
+    };
+    window.addEventListener('swish:stories-refresh', loadStories);
+    window.addEventListener('focus', loadStories);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('swish:stories-refresh', loadStories);
+      window.removeEventListener('focus', loadStories);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadStories]);
+
   const canModerate = profile && (profile.role === 'Faculty' || profile.role === 'Admin');
 
   useEffect(() => {
     let isMounted = true;
+    axios
+      .get(`${API_BASE_URL}/stories`, { withCredentials: true })
+      .then((storiesRes) => {
+        if (!isMounted) return;
+        const own = storiesRes.data?.ownGroup || null;
+        const ownId = own?.user?._id || storiesRes.data?.currentUser?._id;
+        setStoryConfig(storiesRes.data?.config || null);
+        setOwnStoryGroup(own);
+        setFollowedStoryGroups(
+          dedupeStoryGroups(storiesRes.data?.followedGroups, ownId)
+        );
+      })
+      .catch(() => {
+        // Keep Home usable even if stories fail to load
+      })
+      .finally(() => {
+        if (isMounted) setStoriesLoading(false);
+      });
     Promise.all([
       axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
       axios.get(`${API_BASE_URL}/post`, { params: { limit: FEED_PAGE_SIZE, page: 0 }, withCredentials: true }),
@@ -283,6 +358,133 @@ function Home() {
     }
   };
 
+  const openStoryViewer = (groupsToView, initialIndex) => {
+    if (!groupsToView.length) return;
+    setViewerState({
+      groups: groupsToView,
+      initialGroupIndex: initialIndex,
+    });
+  };
+
+  const handleStoryPublished = () => {
+    setShowStoryCreator(false);
+    showToast('Your story is live for 24 hours!', 'success');
+    loadStories();
+  };
+
+  const handleStoryViewed = useCallback((ownerId, storyId) => {
+    const updateGroup = (group) => {
+      if (!group || String(group.user?._id) !== String(ownerId)) return group;
+      const nextStories = (group.stories || []).map((s) =>
+        String(s._id) === String(storyId) ? { ...s, viewed: true } : s
+      );
+      const unseenCount = nextStories.filter((s) => !s.viewed).length;
+      return {
+        ...group,
+        hasUnseen: unseenCount > 0,
+        unseenCount,
+        stories: nextStories,
+      };
+    };
+
+    setFollowedStoryGroups((prev) => prev.map(updateGroup));
+    setViewerState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        groups: prev.groups.map(updateGroup),
+      };
+    });
+  }, []);
+
+  const handleStoryDeleted = useCallback(
+    (ownerId, storyId) => {
+      const stripStory = (group) => {
+        if (!group || String(group.user?._id) !== String(ownerId)) return group;
+        const remaining = (group.stories || []).filter(
+          (s) => String(s._id) !== String(storyId)
+        );
+        return remaining.length ? { ...group, stories: remaining } : null;
+      };
+
+      setOwnStoryGroup((prev) => stripStory(prev));
+      setFollowedStoryGroups((prev) => prev.map(stripStory).filter(Boolean));
+      setViewerState((prev) => {
+        if (!prev) return null;
+        const nextGroups = prev.groups.map(stripStory).filter(Boolean);
+        if (!nextGroups.length) return null;
+        return {
+          ...prev,
+          groups: nextGroups,
+          initialGroupIndex: Math.min(prev.initialGroupIndex, nextGroups.length - 1),
+        };
+      });
+      showToast('Story deleted.', 'success');
+      loadStories();
+    },
+    [loadStories]
+  );
+
+  const handleStoryEngagementChange = useCallback((ownerId, storyId, patch) => {
+    const patchGroup = (group) => {
+      if (!group || String(group.user?._id) !== String(ownerId)) return group;
+      return {
+        ...group,
+        stories: (group.stories || []).map((s) =>
+          String(s._id) === String(storyId) ? { ...s, ...patch } : s
+        ),
+      };
+    };
+
+    setOwnStoryGroup((prev) => patchGroup(prev));
+    setFollowedStoryGroups((prev) => prev.map(patchGroup));
+    setViewerState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        groups: prev.groups.map(patchGroup),
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const targetStoryId = params.get('storyId');
+    if (!targetStoryId) return undefined;
+
+    let active = true;
+    axios
+      .get(`${API_BASE_URL}/stories/${targetStoryId}`, { withCredentials: true })
+      .then((res) => {
+        if (!active || !res.data?.story) return;
+        const ownerGroup = {
+          user: res.data.user,
+          isOwn: Boolean(res.data.isOwn),
+          hasUnseen: true,
+          stories: [res.data.story],
+        };
+        setViewerState({
+          groups: [ownerGroup],
+          initialGroupIndex: 0,
+          initialStoryIndex: 0,
+        });
+        nav('/home', { replace: true });
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err?.response?.status === 410 && err?.response?.data?.isOwner) {
+          nav(`/settings?section=archive&storyId=${targetStoryId}`, { replace: true });
+          return;
+        }
+        showToast('This story has expired or is no longer available.', 'error');
+        nav('/home', { replace: true });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [location.search, nav]);
+
   return (
     <div className="page-wrapper" onClick={() => setOpenMenuId(null)}>
       <BottomNav />
@@ -291,7 +493,7 @@ function Home() {
         <Navbar />
 
         {toast.message && (
-          <div className={`post-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`}>
+          <div className={`global-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`} role="status">
             {toast.message}
           </div>
         )}
@@ -302,18 +504,115 @@ function Home() {
           <p className="subtext">Tuned to the accounts you follow, plus what campus can't stop talking about.</p>
         </div>
 
-        <div className="stories-row">
+        <div className="stories-row" aria-label="Campus stories">
           <div className="story story-add">
-            <div className="story-ring add-ring">+</div>
-            <span>Your story</span>
+            {ownStoryGroup && ownStoryGroup.stories?.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className="story-trigger"
+                  aria-label="View your active stories"
+                  onClick={() => openStoryViewer([ownStoryGroup, ...followedStoryGroups], 0)}
+                >
+                  <div className="story-ring story-ring--unseen">
+                    <div className="story-avatar-wrap">
+                      {profile?.profilePhoto || ownStoryGroup.user?.profilePhoto ? (
+                        <img
+                          src={profile?.profilePhoto || ownStoryGroup.user.profilePhoto}
+                          alt="Your story"
+                          className="story-avatar-img"
+                        />
+                      ) : (
+                        <span className="story-avatar-fallback">
+                          {(profile?.fullname || ownStoryGroup.user?.fullname || 'Y')[0].toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="story-label">Your story</span>
+                </button>
+                <button
+                  type="button"
+                  className="story-add-badge"
+                  aria-label="Add another story"
+                  title="Add another story"
+                  onClick={() => setShowStoryCreator(true)}
+                >
+                  +
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="story-trigger"
+                aria-label="Add your story"
+                onClick={() => setShowStoryCreator(true)}
+              >
+                <div className="story-ring story-ring--add">+</div>
+                <span className="story-label">Your story</span>
+              </button>
+            )}
           </div>
 
-          {stories.map((name) => (
-            <div className="story" key={name}>
-              <div className="story-ring"></div>
-              <span>{name}</span>
-            </div>
-          ))}
+          {storiesLoading && (
+            <>
+              <div className="story" aria-hidden="true">
+                <div className="story-skeleton" />
+              </div>
+              <div className="story" aria-hidden="true">
+                <div className="story-skeleton" />
+              </div>
+              <div className="story" aria-hidden="true">
+                <div className="story-skeleton" />
+              </div>
+            </>
+          )}
+
+          {!storiesLoading &&
+            followedStoryGroups.map((group, idx) => {
+              const displayName = group.user?.fullname || 'Campus User';
+              const ringClass = group.hasUnseen ? 'story-ring--unseen' : 'story-ring--seen';
+              const combinedGroups = ownStoryGroup
+                ? [ownStoryGroup, ...followedStoryGroups]
+                : followedStoryGroups;
+              const targetIndex = ownStoryGroup ? idx + 1 : idx;
+
+              return (
+                <div className="story" key={group.user._id}>
+                  <button
+                    type="button"
+                    className="story-trigger"
+                    aria-label={`View ${displayName}'s story${group.hasUnseen ? ' (new)' : ''}`}
+                    onClick={() => openStoryViewer(combinedGroups, targetIndex)}
+                  >
+                    <div className={`story-ring ${ringClass}`}>
+                      <div className="story-avatar-wrap">
+                        {group.user?.profilePhoto ? (
+                          <img
+                            src={group.user.profilePhoto}
+                            alt={displayName}
+                            className="story-avatar-img"
+                          />
+                        ) : (
+                          <span className="story-avatar-fallback">
+                            {displayName[0].toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="story-label" title={displayName}>
+                      {displayName}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+
+          {!storiesLoading && followedStoryGroups.length === 0 && !ownStoryGroup && (
+            <span className="stories-empty-hint">
+              No active campus stories right now — share yours!
+            </span>
+          )}
         </div>
 
         {/* Campus Pulse Digest Card */}
@@ -622,6 +921,37 @@ function Home() {
         isOpen={showPulseModal}
         onClose={() => setShowPulseModal(false)}
       />
+
+      <StoryCreatorModal
+        isOpen={showStoryCreator}
+        config={storyConfig}
+        onClose={() => setShowStoryCreator(false)}
+        onPublished={handleStoryPublished}
+      />
+
+      {viewerState && viewerState.groups?.length > 0 && (
+        <StoryViewerModal
+          groups={viewerState.groups}
+          initialGroupIndex={viewerState.initialGroupIndex}
+          initialStoryIndex={viewerState.initialStoryIndex || 0}
+          currentUserId={profile?._id}
+          currentUserRole={profile?.role}
+          imageDurationMs={storyConfig?.imageDurationMs || 5000}
+          maxCommentLength={storyConfig?.maxCommentLength || 300}
+          onClose={() => {
+            setViewerState(null);
+            loadStories();
+          }}
+          onStoryViewed={handleStoryViewed}
+          onStoryDeleted={handleStoryDeleted}
+          onStoryEngagementChange={handleStoryEngagementChange}
+          onStoryReshared={() => {
+            showToast('Shared to your story!', 'success');
+            loadStories();
+          }}
+          onOpenCreator={() => setShowStoryCreator(true)}
+        />
+      )}
     </div>
   );
 }

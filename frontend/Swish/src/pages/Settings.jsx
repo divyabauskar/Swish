@@ -1,13 +1,88 @@
 import { API_BASE_URL } from '../config/api';
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import BottomNav from '../components/BottomNav';
 import SavePostButton from '../components/SavePostButton';
+import StoryViewerModal from '../components/StoryViewerModal';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import '../components/Stories.css';
 import './MyPosts.css';
 
 const API = API_BASE_URL;
+
+function formatArchiveDateBadge(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return { day: '--', month: '' };
+  return {
+    day: String(date.getDate()),
+    month: date.toLocaleDateString('en-US', { month: 'short' }),
+  };
+}
+
+function formatArchiveDuration(seconds) {
+  if (!seconds || !Number.isFinite(seconds)) return '';
+  const total = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = String(total % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+function StoryArchiveTile({ story, onOpen }) {
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const { day, month } = formatArchiveDateBadge(story.createdAt);
+  const durationLabel = formatArchiveDuration(story.durationSec);
+  const src = `${API}${story.archiveMediaUrl || story.mediaUrl}`;
+
+  return (
+    <button
+      type="button"
+      className="stories-archive-tile"
+      onClick={onOpen}
+      aria-label={`Open archived story from ${day} ${month}`}
+    >
+      {mediaFailed ? (
+        <div className="stories-archive-fallback">
+          <span>Media unavailable</span>
+          {story.caption && <span>{story.caption.slice(0, 48)}</span>}
+        </div>
+      ) : story.mediaType === 'video' ? (
+        <video
+          src={src}
+          crossOrigin="use-credentials"
+          muted
+          playsInline
+          preload="metadata"
+          onError={() => setMediaFailed(true)}
+        />
+      ) : (
+        <img
+          src={src}
+          crossOrigin="use-credentials"
+          alt={story.caption || `Story from ${day} ${month}`}
+          loading="lazy"
+          onError={() => setMediaFailed(true)}
+        />
+      )}
+
+      <span className="stories-archive-date-badge">
+        <span className="stories-archive-date-day">{day}</span>
+        <span className="stories-archive-date-month">{month}</span>
+      </span>
+
+      <span
+        className={`stories-archive-status-pill ${
+          !story.isExpired ? 'stories-archive-status-pill--active' : ''
+        }`}
+      >
+        {story.isExpired ? 'Archived' : 'Active'}
+      </span>
+
+      {durationLabel && <span className="stories-archive-duration">{durationLabel}</span>}
+      <span className="stories-archive-stats">♥ {story.likeCount || 0}</span>
+    </button>
+  );
+}
 function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsChange, onError }) {
   return (
     <article className="ig-post settings-ig-post">
@@ -123,12 +198,23 @@ function CollectionCover({ collection }) {
 
 export default function Settings() {
   const nav = useNavigate();
+  const location = useLocation();
   const [profile, setProfile] = useState(null);
-  const [section, setSection] = useState('privacy');
+  const [section, setSection] = useState(() => {
+    const requested = new URLSearchParams(location.search).get('section');
+    return requested === 'archive' ? 'archive' : 'privacy';
+  });
   const [items, setItems] = useState([]);
   const [blocked, setBlocked] = useState([]);
   const [error, setError] = useState('');
   const [selectedPost, setSelectedPost] = useState(null);
+
+  const [archiveStories, setArchiveStories] = useState([]);
+  const [archiveLoading, setArchiveLoading] = useState(() => section === 'archive');
+  const [archiveHasMore, setArchiveHasMore] = useState(false);
+  const [archivePage, setArchivePage] = useState(0);
+  const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
+  const [archiveViewerIndex, setArchiveViewerIndex] = useState(null);
 
   const [savedSummary, setSavedSummary] = useState({ allSaved: null, collections: [] });
   const [collectionsLoading, setCollectionsLoading] = useState(false);
@@ -185,7 +271,68 @@ export default function Settings() {
     if (section === 'blocked') {
       fetchBlocked();
     }
-  }, [section]);
+    if (section === 'archive') {
+      let active = true;
+      const targetStoryId = new URLSearchParams(location.search).get('storyId');
+      axios
+        .get(`${API}/stories/archive`, { params: { page: 0, limit: 24 }, withCredentials: true })
+        .then(async ({ data }) => {
+          if (!active) return;
+          const loaded = Array.isArray(data?.stories) ? data.stories : [];
+          if (targetStoryId && !loaded.some((s) => String(s._id) === String(targetStoryId))) {
+            try {
+              const single = await axios.get(`${API}/stories/archive/${targetStoryId}`, {
+                withCredentials: true,
+              });
+              if (active && single.data?.story) {
+                loaded.unshift(single.data.story);
+              }
+            } catch {
+              // Story deleted or unauthorized
+            }
+          }
+          setArchiveStories(loaded);
+          setArchiveHasMore(Boolean(data?.hasMore));
+          setArchivePage(0);
+          if (targetStoryId) {
+            const idx = loaded.findIndex((s) => String(s._id) === String(targetStoryId));
+            if (idx >= 0) setArchiveViewerIndex(idx);
+          }
+        })
+        .catch((e) => {
+          if (active) setError(getErrorMessage(e, 'Could not load stories archive'));
+        })
+        .finally(() => {
+          if (active) setArchiveLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [section, location.search]);
+
+  const handleLoadMoreArchive = async () => {
+    if (archiveLoadingMore || !archiveHasMore) return;
+    setArchiveLoadingMore(true);
+    try {
+      const nextPage = archivePage + 1;
+      const { data } = await axios.get(`${API}/stories/archive`, {
+        params: { page: nextPage, limit: 24 },
+        withCredentials: true,
+      });
+      const more = Array.isArray(data?.stories) ? data.stories : [];
+      setArchiveStories((prev) => {
+        const seen = new Set(prev.map((s) => String(s._id)));
+        return [...prev, ...more.filter((s) => !seen.has(String(s._id)))];
+      });
+      setArchiveHasMore(Boolean(data?.hasMore));
+      setArchivePage(nextPage);
+    } catch (e) {
+      setError(getErrorMessage(e, 'Could not load more archived stories'));
+    } finally {
+      setArchiveLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     if (section === 'liked') {
@@ -253,6 +400,7 @@ export default function Settings() {
         { withCredentials: true }
       );
       setProfile((p) => ({ ...p, ...data }));
+      window.dispatchEvent(new CustomEvent('swish:stories-refresh'));
     } catch {
       setError('Could not update privacy setting');
     }
@@ -389,6 +537,7 @@ export default function Settings() {
             ['liked', 'Liked'],
             ['saved', 'Saved'],
             ['blocked', 'Blocked accounts'],
+            ['archive', 'Stories Archive'],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -400,6 +549,7 @@ export default function Settings() {
                 setActiveCollection(null);
                 setEditingCollection(false);
                 setShowCreateCollection(false);
+                if (key === 'archive') setArchiveLoading(true);
                 setSection(key);
               }}
             >
@@ -719,6 +869,84 @@ export default function Settings() {
             </div>
           </div>
         )}
+        {section === 'archive' && (
+          <section className="settings-posts" aria-label="Stories Archive">
+            <h2>Stories Archive</h2>
+            <p style={{ margin: '0 4px', color: '#6B6478', fontSize: '13.5px' }}>
+              Only you can see your past stories, viewers, likes, and comments.
+            </p>
+            {archiveLoading ? (
+              <p className="no-posts-text">Loading archived stories...</p>
+            ) : archiveStories.length ? (
+              <>
+                <div className="stories-archive-grid">
+                  {archiveStories.map((story, idx) => (
+                    <StoryArchiveTile
+                      key={story._id}
+                      story={story}
+                      onOpen={() => setArchiveViewerIndex(idx)}
+                    />
+                  ))}
+                </div>
+                {archiveHasMore && (
+                  <button
+                    type="button"
+                    className="load-more-posts"
+                    disabled={archiveLoadingMore}
+                    onClick={handleLoadMoreArchive}
+                  >
+                    {archiveLoadingMore ? 'Loading...' : 'Load more archived stories'}
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="no-posts-text">No stories in your archive yet.</p>
+            )}
+          </section>
+        )}
+
+        {archiveViewerIndex !== null && archiveStories.length > 0 && profile && (
+          <StoryViewerModal
+            groups={[
+              {
+                user: {
+                  _id: profile._id,
+                  fullname: profile.fullname || 'Your story',
+                  profilePhoto: profile.profilePhoto || '',
+                  role: profile.role || 'Student',
+                },
+                isOwn: true,
+                hasUnseen: false,
+                stories: archiveStories,
+              },
+            ]}
+            initialGroupIndex={0}
+            initialStoryIndex={archiveViewerIndex}
+            currentUserId={profile._id}
+            currentUserRole={profile.role}
+            archiveMode={true}
+            onClose={() => {
+              setArchiveViewerIndex(null);
+              if (new URLSearchParams(location.search).get('storyId')) {
+                nav('/settings?section=archive', { replace: true });
+              }
+            }}
+            onStoryDeleted={(_ownerId, deletedId) => {
+              setArchiveStories((prev) => {
+                const next = prev.filter((s) => String(s._id) !== String(deletedId));
+                if (!next.length) {
+                  setArchiveViewerIndex(null);
+                } else {
+                  setArchiveViewerIndex((idx) =>
+                    idx === null ? null : Math.min(idx, next.length - 1)
+                  );
+                }
+                return next;
+              });
+            }}
+          />
+        )}
+
         <button className="settings-logout" onClick={logout}>
           Log out
         </button>

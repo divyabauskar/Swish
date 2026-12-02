@@ -36,7 +36,15 @@ function Navbar() {
   useEffect(() => {
     fetchUnreadCount();
     const interval = setInterval(fetchUnreadCount, 60000);
-    return () => clearInterval(interval);
+    const handleRefresh = () => {
+      unreadCache.cachedAt = 0;
+      fetchUnreadCount();
+    };
+    window.addEventListener('swish:notifications-refresh', handleRefresh);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('swish:notifications-refresh', handleRefresh);
+    };
   }, []);
 
   return (

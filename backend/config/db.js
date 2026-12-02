@@ -42,6 +42,22 @@ async function connectDB() {
   );
   await db.collection("userReports").createIndex({ reporterId: 1, createdAt: -1 });
   await db.collection("userReports").createIndex({ reportedUserId: 1, status: 1 });
+  await db.collection("stories").createIndex({ userId: 1, expiresAt: 1, createdAt: 1 });
+  await db.collection("stories").createIndex({ userId: 1, createdAt: -1 });
+  await db.collection("stories").createIndex({ expiresAt: 1 });
+  await db.collection("storyViews").createIndex({ storyId: 1, viewerId: 1 }, { unique: true });
+  await db.collection("storyViews").createIndex({ storyId: 1, viewedAt: -1 });
+  await db.collection("storyLikes").createIndex({ storyId: 1, userId: 1 }, { unique: true });
+  await db.collection("storyLikes").createIndex({ userId: 1, createdAt: -1 });
+  await db.collection("storyComments").createIndex({ storyId: 1, createdAt: 1 });
+  await db.collection("storyComments").createIndex({ userId: 1, createdAt: -1 });
+  await db.collection("storyComments").createIndex(
+    { storyId: 1, userId: 1, clientRequestId: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { clientRequestId: { $type: "string" } },
+    }
+  );
 }
 
 function getUserCollec() {
@@ -106,6 +122,26 @@ function getUserReportCollec() {
   return db.collection("userReports");
 }
 
+function getStoryCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("stories");
+}
+
+function getStoryViewCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("storyViews");
+}
+
+function getStoryLikeCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("storyLikes");
+}
+
+function getStoryCommentCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("storyComments");
+}
+
 module.exports = {
   connectDB,
   pingDB,
@@ -120,4 +156,8 @@ module.exports = {
   getDigestCollec,
   getReportCollec,
   getUserReportCollec,
+  getStoryCollec,
+  getStoryViewCollec,
+  getStoryLikeCollec,
+  getStoryCommentCollec,
 };

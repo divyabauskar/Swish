@@ -69,6 +69,7 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
       if (onCountUpdate) {
         onCountUpdate((prev) => Math.max(prev - 1, 0));
       }
+      window.dispatchEvent(new CustomEvent('swish:stories-refresh'));
     } catch (err) {
       alert(err.response?.data || 'Failed to accept follow request');
     } finally {
@@ -120,6 +121,67 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
     }
   };
 
+  const handleStoryNotificationClick = async (notif) => {
+    if (!notif?.storyId) return;
+    if (notif.status === 'unread') {
+      axios
+        .patch(`${API_BASE_URL}/notifications/${notif._id}/read`, {}, { withCredentials: true })
+        .then(() => {
+          setNotifications((prev) =>
+            prev.map((n) => (n._id === notif._id ? { ...n, status: 'read' } : n))
+          );
+          if (onCountUpdate) onCountUpdate((prev) => Math.max(prev - 1, 0));
+        })
+        .catch(() => {});
+    }
+
+    try {
+      await axios.get(`${API_BASE_URL}/stories/${notif.storyId}`, { withCredentials: true });
+      onClose();
+      nav(`/home?storyId=${notif.storyId}`);
+    } catch (err) {
+      if (err?.response?.status === 410 && err?.response?.data?.isOwner) {
+        onClose();
+        nav(`/settings?section=archive&storyId=${notif.storyId}`);
+        return;
+      }
+      setToast('This story has expired or is no longer available.');
+      setTimeout(() => setToast(''), 3000);
+    }
+  };
+
+  const handleReshareStory = async (event, notif) => {
+    event.stopPropagation();
+    if (!notif?.storyId) return;
+    setActionLoading((prev) => ({ ...prev, [notif._id]: 'reshare' }));
+    try {
+      await axios.post(
+        `${API_BASE_URL}/stories/${notif.storyId}/reshare`,
+        {},
+        { withCredentials: true }
+      );
+      if (notif.status === 'unread') {
+        axios
+          .patch(`${API_BASE_URL}/notifications/${notif._id}/read`, {}, { withCredentials: true })
+          .catch(() => {});
+      }
+      setNotifications((prev) =>
+        prev.map((n) => (n._id === notif._id ? { ...n, status: 'read', reshared: true } : n))
+      );
+      if (notif.status === 'unread' && onCountUpdate) {
+        onCountUpdate((prev) => Math.max(prev - 1, 0));
+      }
+      setToast('Shared to your story!');
+      setTimeout(() => setToast(''), 3000);
+      window.dispatchEvent(new CustomEvent('swish:stories-refresh'));
+    } catch (err) {
+      setToast(err.response?.data || 'Could not reshare this story.');
+      setTimeout(() => setToast(''), 3000);
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [notif._id]: null }));
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -156,21 +218,30 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
               const isFlag = notif.type === 'post_flagged' || notif.type === 'comment_flagged';
               const isUserReport = notif.type === 'user_reported';
               const isChatMention = notif.type === 'chat_mention';
+              const isStoryNotif =
+                notif.type === 'story_like' ||
+                notif.type === 'story_comment' ||
+                notif.type === 'story_mention';
 
               return (
                 <div
                   key={notif._id}
                   className={`notif-item ${notif.status === 'unread' ? 'notif-unread' : ''} ${isWarning ? 'notif-warning' : ''} ${isFlag ? 'notif-flag' : ''} ${isUserReport ? 'notif-user-report' : ''}`}
+                  style={isStoryNotif ? { cursor: 'pointer' } : undefined}
+                  onClick={isStoryNotif ? () => handleStoryNotificationClick(notif) : undefined}
                 >
                   <div
                     className="notif-avatar-wrap"
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (isStoryNotif) {
+                        e.stopPropagation();
+                      }
                       if (isUserReport) {
                         onClose();
                         nav('/admin-dashboard');
-                        } else if (isChatMention) {
-                          onClose();
-                          nav('/campus-connect');
+                      } else if (isChatMention) {
+                        onClose();
+                        nav('/campus-connect');
                       } else {
                         handleUserClick(notif.senderId);
                       }
@@ -206,7 +277,10 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                         <>
                           <strong
                             className="notif-sender-name"
-                            onClick={() => handleUserClick(notif.senderId)}
+                            onClick={(e) => {
+                              if (isStoryNotif) e.stopPropagation();
+                              handleUserClick(notif.senderId);
+                            }}
                           >
                             {isWarning ? 'Admin' : notif.senderName}
                           </strong>{' '}
@@ -214,6 +288,27 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                           {notif.type === 'follow_accept' && 'accepted your follow request.'}
                           {notif.type === 'follow_back' && 'followed you back.'}
                           {notif.type === 'like' && 'liked your post.'}
+                          {notif.type === 'story_like' && 'liked your story.'}
+                          {notif.type === 'story_comment' && (
+                            <>
+                              commented on your story:
+                              {notif.commentText && (
+                                <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
+                                  "{notif.commentText}"
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {notif.type === 'story_mention' && (
+                            <>
+                              mentioned you in a story comment:
+                              {notif.commentText && (
+                                <span style={{ display: 'block', fontStyle: 'italic', color: '#6B6478', fontSize: '12px', marginTop: '2px' }}>
+                                  "{notif.commentText}"
+                                </span>
+                              )}
+                            </>
+                          )}
                           {notif.type === 'comment' && (
                             <>
                               commented on your post.
@@ -276,6 +371,23 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                       })}
                     </span>
                   </div>
+
+                  {notif.type === 'story_mention' && (
+                    <div className="notif-actions">
+                      {notif.reshared ? (
+                        <span className="notif-status-badge accepted">Shared</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-notif-accept"
+                          disabled={actionLoading[notif._id] === 'reshare'}
+                          onClick={(e) => handleReshareStory(e, notif)}
+                        >
+                          {actionLoading[notif._id] === 'reshare' ? '...' : 'Add to story'}
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {notif.type === 'follow_request' && (
                     <div className="notif-actions">
