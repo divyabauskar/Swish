@@ -15,6 +15,7 @@ const CampusConnect = lazy(() => import('./pages/CampusConnect'));
 const Confessions = lazy(() => import('./pages/Confessions'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Events = lazy(() => import('./pages/Events'));
+const Calendar = lazy(() => import('./pages/Calendar'));
 
 class RouteErrorBoundary extends Component {
   state = { failed: false };
@@ -53,6 +54,7 @@ function App() {
           <Route path="/confessions" element={<Confessions />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/events" element={<Events />} />
+          <Route path="/calendar" element={<Calendar />} />
         </Routes>
         </Suspense>
       </RouteErrorBoundary>

@@ -7,6 +7,7 @@ import { getErrorMessage } from '../utils/getErrorMessage';
 
 function AdminPosts() {
   const [posts, setPosts] = useState([]);
+  const [eventsList, setEventsList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState({ message: '', type: '' });
   const [openMenuId, setOpenMenuId] = useState(null);
@@ -19,19 +20,62 @@ function AdminPosts() {
     setTimeout(() => setToast({ message: '', type: '' }), 3000);
   };
 
-  const loadPosts = () => {
-    axios
-      .get(`${API_BASE_URL}/admin/posts`, { withCredentials: true })
-      .then((res) => setPosts(res.data))
-      .catch((err) => {
-        console.error('Error loading posts:', err);
-        showToast(getErrorMessage(err), 'error');
-      })
-      .finally(() => setLoading(false));
-  };
-
   useEffect(() => {
-    loadPosts();
+    let cancelled = false;
+
+    const hydratePostMedia = async (loadedPosts) => {
+      const targets = loadedPosts.filter((p) => p.imageCount > 0 || p.hasAuthorPhoto);
+      let cursor = 0;
+      const workerCount = Math.min(2, targets.length);
+      const runWorker = async () => {
+        while (!cancelled && cursor < targets.length) {
+          const target = targets[cursor++];
+          try {
+            const mediaRes = await axios.get(`${API_BASE_URL}/admin/posts/${target._id}/media`, {
+              withCredentials: true,
+            });
+            if (cancelled) return;
+            const { images, authorPhoto } = mediaRes.data || {};
+            setPosts((prev) =>
+              prev.map((p) =>
+                p._id === target._id
+                  ? { ...p, images: images || [], authorPhoto: authorPhoto || '' }
+                  : p
+              )
+            );
+          } catch {
+            // Leave post rendered without blocking the moderation list.
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    };
+
+    Promise.all([
+      axios.get(`${API_BASE_URL}/admin/posts`, {
+        params: { includeMedia: '0' },
+        withCredentials: true,
+      }),
+      axios.get(`${API_BASE_URL}/admin/events`, { withCredentials: true }),
+    ])
+      .then(([postsRes, eventsRes]) => {
+        if (cancelled) return;
+        const loadedPosts = postsRes.data || [];
+        setPosts(loadedPosts);
+        setEventsList(eventsRes.data || []);
+        setLoading(false);
+        hydratePostMedia(loadedPosts);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Error loading moderation items:', err);
+        showToast(getErrorMessage(err), 'error');
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleCommentDelete = (postId, commentId) => {
@@ -61,6 +105,16 @@ function AdminPosts() {
       .then(() => {
         setPosts((list) => list.filter((item) => item._id !== post._id));
         showToast('Post removed', 'success');
+      })
+      .catch((err) => showToast(getErrorMessage(err), 'error'));
+  };
+
+  const handleEventDelete = (ev) => {
+    if (!window.confirm(`Permanently remove the scheduled event "${ev.title}"?`)) return;
+    axios.delete(`${API_BASE_URL}/api/events/${ev._id}`, { withCredentials: true })
+      .then(() => {
+        setEventsList((list) => list.filter((item) => item._id !== ev._id));
+        showToast('Event removed', 'success');
       })
       .catch((err) => showToast(getErrorMessage(err), 'error'));
   };
@@ -102,12 +156,81 @@ function AdminPosts() {
     <div className="myposts-container" onClick={() => setOpenMenuId(null)}>
       <div className="myposts-header">
         <Link to="/admin-dashboard" className="back-btn">‹ Back</Link>
-        <h2>Manage Posts</h2>
+        <h2>Manage Posts &amp; Events</h2>
       </div>
 
       {toast.message && (
         <div className={`post-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`}>
           {toast.message}
+        </div>
+      )}
+
+      {!loading && eventsList.length > 0 && (
+        <div className="myposts-feed" style={{ marginBottom: 24 }}>
+          <h3 style={{ margin: '0 0 8px' }}>Scheduled &amp; Flagged Events</h3>
+          {eventsList.map((ev) => {
+            const ownerId = ev.pollCreatorId || ev.createdBy;
+            return (
+              <div className="ig-post" key={ev._id}>
+                <div className="ig-post-header">
+                  <div className="ig-avatar ig-avatar-placeholder">
+                    {(ev.createdByName || 'E').charAt(0).toUpperCase()}
+                  </div>
+                  <div className="ig-header-text">
+                    <p className="ig-username">{ev.title}</p>
+                    <p className="ig-location">
+                      {ev.createdByName || 'Organizer'} · 📍 {ev.location || 'Campus'}
+                    </p>
+                  </div>
+
+                  {ev.flagged && (
+                    <span className="flag-badge" title={ev.flagReason}>
+                      🚩 Flagged
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-suspend"
+                    onClick={() => handleEventDelete(ev)}
+                  >
+                    Remove Event
+                  </button>
+                  {ownerId && (
+                    <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="ig-menu-dots"
+                        onClick={() => setOpenMenuId(openMenuId === ev._id ? null : ev._id)}
+                      >
+                        ⋯
+                      </button>
+                      {openMenuId === ev._id && (
+                        <div className="ig-menu-dropdown">
+                          <button
+                            type="button"
+                            onClick={() => openWarningModal(ownerId, ev.createdByName || 'Organizer')}
+                          >
+                            ⚠️ Send Warning
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {ev.flagged && ev.flagReason && (
+                  <p className="flag-reason-text">
+                    🚩 Flagged by {ev.flaggedByName || 'Faculty'}: "{ev.flagReason}"
+                  </p>
+                )}
+                <div className="ig-post-body">
+                  <p className="ig-caption">
+                    📅 {new Date(ev.eventStart).toLocaleString()}
+                    {ev.description ? ` — ${ev.description}` : ''}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -143,7 +266,11 @@ function AdminPosts() {
                     </span>
                   )}
                   {!!post.reports?.length && <span className="flag-badge" title={post.reports.map((report) => report.reason).join('\n')}>{post.reports.length} report{post.reports.length === 1 ? '' : 's'}</span>}
-                  {(post.flagged || post.reports?.length > 0) && <button type="button" className="btn-suspend" onClick={() => handlePostDelete(post)}>Remove Post</button>}
+                  {(post.flagged || post.reports?.length > 0 || post.poll?.question) && (
+                    <button type="button" className="btn-suspend" onClick={() => handlePostDelete(post)}>
+                      {post.poll?.question ? 'Remove Poll' : 'Remove Post'}
+                    </button>
+                  )}
                   {post.archived && <span className="admin-archived-badge">Archived</span>}
 
                   <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
@@ -185,6 +312,16 @@ function AdminPosts() {
                   <p className="ig-caption">
                     <strong>{post.authorName}</strong> {post.caption}
                   </p>
+                  {post.poll?.question && (
+                    <div className="wa-poll">
+                      <p className="wa-poll-question">{post.poll.question}</p>
+                      {(post.poll.options || []).map((opt, idx) => (
+                        <p key={idx} className="ig-timestamp" style={{ margin: '2px 0' }}>
+                          • {opt.text} ({opt.votes?.length || 0} votes)
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   {!!post.reports?.length && <div className="admin-report-list"><strong>Open reports</strong>{post.reports.map((report) => <p key={report._id}>{report.reason}</p>)}</div>}
 
                   <p className="ig-timestamp">

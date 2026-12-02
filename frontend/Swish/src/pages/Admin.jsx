@@ -179,7 +179,7 @@ function AdminDashboard() {
     <div className="admin-dashboard" onClick={() => setOpenMenuId(null)}>
       <h1>Admin Dashboard</h1>
       <Link to="/admin-posts" className="manage-posts-btn">
-        Manage Posts
+        Manage Posts &amp; Events
       </Link>
 
       {toast.message && (

@@ -17,11 +17,26 @@ async function connectDB() {
   await db.collection("posts").createIndex({ createdAt: -1 });
   await db.collection("posts").createIndex({ createdAt: -1, _id: -1 });
   await db.collection("posts").createIndex({ authorId: 1, createdAt: -1, _id: -1 });
-  await db.collection("posts").createIndex({ poll: 1, archived: 1, createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ archived: 1, "poll.question": 1, createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ "poll.deadline": 1, "poll.closed": 1 });
+  await db.collection("pollVotes").createIndex({ pollId: 1, userId: 1 }, { unique: true });
+  await db.collection("calendarEvents").createIndex(
+    { pollPostId: 1 },
+    { unique: true, partialFilterExpression: { pollPostId: { $exists: true } } }
+  );
+  await db.collection("calendarEvents").createIndex(
+    { announcementPostId: 1 },
+    { unique: true, partialFilterExpression: { announcementPostId: { $exists: true } } }
+  );
+  await db.collection("calendarEvents").createIndex({ eventStart: 1 });
   await db.collection("follows").createIndex({ followerId: 1, followingId: 1 }, { unique: true });
   await db.collection("follows").createIndex({ followingId: 1, status: 1 });
   await db.collection("follows").createIndex({ followerId: 1, status: 1 });
   await db.collection("notifications").createIndex({ recipientId: 1, createdAt: -1 });
+  await db.collection("notifications").createIndex(
+    { recipientId: 1, eventId: 1, editRevision: 1 },
+    { unique: true, partialFilterExpression: { type: "event_updated" } }
+  );
   await db.collection("campusGroups").createIndex({ "members.userId": 1, updatedAt: -1 });
   await db.collection("campusGroupMessages").createIndex({ groupId: 1, createdAt: -1 });
   await db.collection("campusMessages").createIndex({ createdAt: -1 });
@@ -147,6 +162,16 @@ function getStoryCommentCollec() {
   return db.collection("storyComments");
 }
 
+function getPollVoteCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("pollVotes");
+}
+
+function getCalendarEventCollec() {
+  if (!db) throw new Error("Database not connected yet");
+  return db.collection("calendarEvents");
+}
+
 module.exports = {
   connectDB,
   pingDB,
@@ -166,4 +191,6 @@ module.exports = {
   getStoryViewCollec,
   getStoryLikeCollec,
   getStoryCommentCollec,
+  getPollVoteCollec,
+  getCalendarEventCollec,
 };

@@ -150,6 +150,25 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
     }
   };
 
+  const markNotificationRead = async (notif) => {
+    if (!notif?._id || notif.status !== 'unread') return;
+    try {
+      await axios.patch(`${API_BASE_URL}/notifications/${notif._id}/read`, {}, { withCredentials: true });
+      setNotifications((prev) =>
+        prev.map((n) => (n._id === notif._id ? { ...n, status: 'read' } : n))
+      );
+      if (onCountUpdate) onCountUpdate((prev) => Math.max(prev - 1, 0));
+    } catch {
+      // keep silent if already read
+    }
+  };
+
+  const handleEventUpdateClick = async (notif) => {
+    await markNotificationRead(notif);
+    onClose();
+    nav(notif.eventLink || (notif.eventId ? `/calendar?eventId=${notif.eventId}` : '/calendar'));
+  };
+
   const handleReshareStory = async (event, notif) => {
     event.stopPropagation();
     if (!notif?.storyId) return;
@@ -218,6 +237,8 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
               const isFlag = notif.type === 'post_flagged' || notif.type === 'comment_flagged';
               const isUserReport = notif.type === 'user_reported';
               const isChatMention = notif.type === 'chat_mention';
+              const isEventUpdated =
+                notif.type === 'event_updated' || notif.type === 'event_created';
               const isStoryNotif =
                 notif.type === 'story_like' ||
                 notif.type === 'story_comment' ||
@@ -227,16 +248,24 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                 <div
                   key={notif._id}
                   className={`notif-item ${notif.status === 'unread' ? 'notif-unread' : ''} ${isWarning ? 'notif-warning' : ''} ${isFlag ? 'notif-flag' : ''} ${isUserReport ? 'notif-user-report' : ''}`}
-                  style={isStoryNotif ? { cursor: 'pointer' } : undefined}
-                  onClick={isStoryNotif ? () => handleStoryNotificationClick(notif) : undefined}
+                  style={isStoryNotif || isEventUpdated ? { cursor: 'pointer' } : undefined}
+                  onClick={
+                    isStoryNotif
+                      ? () => handleStoryNotificationClick(notif)
+                      : isEventUpdated
+                      ? () => handleEventUpdateClick(notif)
+                      : undefined
+                  }
                 >
                   <div
                     className="notif-avatar-wrap"
                     onClick={(e) => {
-                      if (isStoryNotif) {
+                      if (isStoryNotif || isEventUpdated) {
                         e.stopPropagation();
                       }
-                      if (isUserReport) {
+                      if (isEventUpdated) {
+                        handleEventUpdateClick(notif);
+                      } else if (isUserReport) {
                         onClose();
                         nav('/admin-dashboard');
                       } else if (isChatMention) {
@@ -253,6 +282,8 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                       <div className="notif-avatar notif-avatar-flag">🚩</div>
                     ) : isUserReport ? (
                       <div className="notif-avatar notif-avatar-flag">🚨</div>
+                    ) : isEventUpdated ? (
+                      <div className="notif-avatar notif-avatar-placeholder">📅</div>
                     ) : notif.senderPhoto ? (
                       <img src={notif.senderPhoto} alt="" className="notif-avatar" />
                     ) : (
@@ -264,7 +295,9 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
 
                   <div className="notif-body">
                     <p className="notif-text">
-                      {isUserReport ? (
+                      {isEventUpdated ? (
+                        <span>{notif.message}</span>
+                      ) : isUserReport ? (
                         <>
                           <strong>Moderation Alert</strong>{' '}
                           A user was reported for {notif.reason} ({notif.reportCount || 1} open{' '}
@@ -299,7 +332,22 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                               )}
                             </>
                           )}
-                          {notif.type === 'story_mention' && (
+                          {isEventUpdated && notif.status === 'unread' && (
+                    <div className="notif-actions">
+                      <button
+                        type="button"
+                        className="btn-notif-reject"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          markNotificationRead(notif);
+                        }}
+                      >
+                        Mark read
+                      </button>
+                    </div>
+                  )}
+
+                  {notif.type === 'story_mention' && (
                             <>
                               mentioned you in a story comment:
                               {notif.commentText && (
@@ -349,6 +397,16 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                               )}
                             </>
                           )}
+                          {notif.type === 'event_flagged' && (
+                            <>
+                              flagged your event{notif.eventTitle ? ` (${notif.eventTitle})` : ''}.
+                              {notif.flagReason && (
+                                <span className="notif-flag-text">
+                                  "{notif.flagReason}"
+                                </span>
+                              )}
+                            </>
+                          )}
                           {notif.type === 'comment_flagged' && (
                             <>
                               flagged your comment.
@@ -371,6 +429,21 @@ const NotificationModal = ({ isOpen, onClose, onCountUpdate }) => {
                       })}
                     </span>
                   </div>
+
+                  {isEventUpdated && notif.status === 'unread' && (
+                    <div className="notif-actions">
+                      <button
+                        type="button"
+                        className="btn-notif-reject"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          markNotificationRead(notif);
+                        }}
+                      >
+                        Mark read
+                      </button>
+                    </div>
+                  )}
 
                   {notif.type === 'story_mention' && (
                     <div className="notif-actions">

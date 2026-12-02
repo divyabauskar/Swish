@@ -21,9 +21,13 @@ export function getErrorMessage(err) {
     }
   }
 
-  // Case 2: Request never reached the server at all (server down, no internet, CORS blocked)
+  // Case 2: Request never reached the server or timed out (backend restarting/down, CORS blocked, timeout)
+  if (err.code === 'ECONNABORTED') {
+    return "The server took too long to respond. Please try again.";
+  }
+
   if (err.request) {
-    return "Couldn't reach the server. Please check your internet connection and try again.";
+    return "Couldn't reach the Swish server. Make sure the backend server is running and try again.";
   }
 
   // Case 3: Something failed before the request was even sent (rare, usually a coding bug)

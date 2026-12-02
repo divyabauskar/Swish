@@ -14,9 +14,15 @@ import '../components/Layout.css';
 import '../components/Stories.css';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import {
+  formatLocalDate,
+  formatLocalTime,
+  getPollStatusDisplay,
+} from '../utils/pollDeadline';
 
 
 const FEED_PAGE_SIZE = 10;
+const currentTimeMs = () => Date.now();
 
 function dedupeStoryGroups(groups, currentUserId) {
   const seenIds = new Set();
@@ -34,6 +40,8 @@ function dedupeStoryGroups(groups, currentUserId) {
 function Home() {
   const nav = useNavigate();
   const location = useLocation();
+  const highlightId = new URLSearchParams(location.search).get('highlight');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [digest, setDigest] = useState(null);
   const [showPulseModal, setShowPulseModal] = useState(false);
@@ -154,6 +162,38 @@ function Home() {
         setCommentsByPost(initialComments);
         setPosts(postsRes.data);
         setHasMorePosts(postsRes.headers['x-has-more'] === 'true');
+
+        if (
+          highlightId &&
+          !postsRes.data.some((p) => String(p._id) === String(highlightId))
+        ) {
+          axios
+            .get(`${API_BASE_URL}/post/${highlightId}`, { withCredentials: true })
+            .then((singleRes) => {
+              if (!isMounted || !singleRes.data?._id) return;
+              const targetPost = singleRes.data;
+              setLikedPosts((prev) => ({
+                ...prev,
+                [targetPost._id]: (targetPost.likes || []).some(
+                  (id) => id === profileData._id || id?.toString?.() === profileData._id
+                ),
+              }));
+              setLikeCounts((prev) => ({
+                ...prev,
+                [targetPost._id]: targetPost.likes?.length || 0,
+              }));
+              setCommentsByPost((prev) => ({
+                ...prev,
+                [targetPost._id]: targetPost.comments || [],
+              }));
+              setPosts((prev) =>
+                prev.some((p) => String(p._id) === String(targetPost._id))
+                  ? prev
+                  : [targetPost, ...prev]
+              );
+            })
+            .catch(() => {});
+        }
       })
       .catch((err) => console.error('Error loading feed:', err))
       .finally(() => {
@@ -204,7 +244,14 @@ function Home() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [highlightId]);
+
+  useEffect(() => {
+    if (!loading && highlightId) {
+      const el = document.getElementById(`home-post-${highlightId}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [loading, highlightId, posts.length]);
 
   const handleVote = (postId, optionIndex, currentOptions) => {
     if (!profile) return;
@@ -223,7 +270,23 @@ function Home() {
 
     axios
       .patch(`${API_BASE_URL}/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
-      .catch((err) => console.error('Error voting:', err));
+      .then((res) => {
+        if (res.data?.poll) {
+          setPosts((prev) =>
+            prev.map((p) => (p._id === postId ? { ...p, poll: res.data.poll } : p))
+          );
+        }
+      })
+      .catch((err) => {
+        console.error('Error voting:', err);
+        setPosts((prev) =>
+          prev.map((p) =>
+            p._id === postId ? { ...p, poll: { ...p.poll, options: currentOptions } } : p
+          )
+        );
+        showToast(getErrorMessage(err), 'error');
+        if (err?.response?.status === 403) setNowMs(currentTimeMs());
+      });
   };
 
   const handleLikeToggle = (postId) => {
@@ -337,7 +400,7 @@ function Home() {
       .finally(() => setSubmittingFlag(false));
   };
 
-  const visiblePosts = posts.filter((p) => !p.archived && !p.poll);
+  const visiblePosts = posts.filter((p) => !p.archived && !p.poll && !p.eventDetails?.eventStart && !p.calendarEventId);
 
   const loadMorePosts = async () => {
     if (loadingMorePosts || !hasMorePosts) return;
@@ -634,7 +697,13 @@ function Home() {
               const draft = commentDrafts[post._id] || '';
 
               return (
-                <div className="ig-post" key={post._id}>
+                <div
+                  id={`home-post-${post._id}`}
+                  className={`ig-post ${
+                    highlightId === String(post._id) ? 'event-post-highlighted' : ''
+                  }`}
+                  key={post._id}
+                >
                   <div className="ig-post-header">
                     <div
                       style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1 }}
@@ -655,7 +724,9 @@ function Home() {
 
                     {post.flagged && <span className="flag-badge">🚩 Flagged</span>}
 
-                    {profile && (
+                    {profile &&
+                      !(profile._id && post.authorId && String(post.authorId) === String(profile._id)) &&
+                      !(canModerate && post.authorRole === 'Faculty') && (
                       <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -749,15 +820,51 @@ function Home() {
                       {post.caption}
                     </p>
 
+                    {!post.poll && post.eventDetails?.eventStart && (
+                      <div className="event-meta-pill-box">
+                        {post.eventDetails.eventTitle && (
+                          <strong>{post.eventDetails.eventTitle}</strong>
+                        )}
+                        <span>
+                          📅 {formatLocalDate(post.eventDetails.eventStart)} · 🕒{' '}
+                          {formatLocalTime(post.eventDetails.eventStart)}
+                          {post.eventDetails.eventEnd
+                            ? ` – ${formatLocalTime(post.eventDetails.eventEnd)}`
+                            : ''}
+                        </span>
+                        {post.eventDetails.eventLocation && (
+                          <span>📍 {post.eventDetails.eventLocation}</span>
+                        )}
+                        {post.eventDetails.eventDescription && (
+                          <p className="event-meta-desc">
+                            {post.eventDetails.eventDescription}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {post.poll && post.poll.options?.length > 0 && (() => {
                       const pollOptions = post.poll.options;
                       const totalVotes = pollOptions.reduce((sum, opt) => sum + (opt.votes?.length || 0), 0);
                       const myVoteIndex = pollOptions.findIndex((opt) => (opt.votes || []).includes(profile?._id));
                       const hasVoted = myVoteIndex !== -1;
+                      const statusInfo = getPollStatusDisplay(post.poll, nowMs);
+                      const showPercent = hasVoted || statusInfo.isClosed;
 
                       return (
                         <div className="wa-poll">
-                          <p className="wa-poll-question">{post.poll.question}</p>
+                          <div className="wa-poll-top-row">
+                            <p className="wa-poll-question">{post.poll.question}</p>
+                            <span
+                              className={`poll-status-pill ${
+                                statusInfo.isClosed
+                                  ? 'poll-status-pill--closed'
+                                  : 'poll-status-pill--open'
+                              }`}
+                            >
+                              {statusInfo.label}
+                            </span>
+                          </div>
                           <div className="wa-poll-options">
                             {pollOptions.map((opt, idx) => {
                               const voteCount = opt.votes?.length || 0;
@@ -767,14 +874,16 @@ function Home() {
                               return (
                                 <div
                                   key={idx}
-                                  className={`wa-poll-option ${hasVoted ? 'wa-poll-voted' : ''} ${
+                                  className={`wa-poll-option ${showPercent ? 'wa-poll-voted' : ''} ${
                                     isSelected ? 'wa-poll-selected' : ''
-                                  }`}
+                                  } ${statusInfo.isClosed ? 'wa-poll-disabled' : ''}`}
                                   onClick={() => {
-                                    if (!isSelected) handleVote(post._id, idx, pollOptions);
+                                    if (!statusInfo.isClosed && !isSelected) {
+                                      handleVote(post._id, idx, pollOptions);
+                                    }
                                   }}
                                 >
-                                  {hasVoted && (
+                                  {showPercent && (
                                     <div className="wa-poll-fill" style={{ width: `${percent}%` }}></div>
                                   )}
                                   <div className="wa-poll-option-content">
@@ -782,14 +891,19 @@ function Home() {
                                       {isSelected && <span className="wa-poll-radio-dot"></span>}
                                     </span>
                                     <span className="wa-poll-option-text">{opt.text}</span>
-                                    {hasVoted && <span className="wa-poll-percent">{percent}%</span>}
+                                    {showPercent && <span className="wa-poll-percent">{percent}%</span>}
                                   </div>
                                 </div>
                               );
                             })}
                           </div>
                           <p className="wa-poll-footer">
-                            {hasVoted ? 'Tap to change your vote' : 'Select an option'}
+                            {totalVotes} vote{totalVotes === 1 ? '' : 's'}
+                            {statusInfo.isClosed
+                              ? ' · Final results'
+                              : hasVoted
+                              ? ' · Tap to change your vote'
+                              : ' · Select an option'}
                           </p>
                         </div>
                       );
@@ -845,7 +959,11 @@ function Home() {
                                   ✕
                                 </button>
                               )}
-                              {canModerate && commentIdStr && !c.flagged && (
+                              {canModerate &&
+                                commentIdStr &&
+                                !c.flagged &&
+                                String(authorIdStr || '') !== String(profile?._id || '') &&
+                                c.authorRole !== 'Faculty' && (
                                 <button
                                   type="button"
                                   className="ig-comment-flag"

@@ -16,7 +16,7 @@ function BottomNav() {
       try {
         if (Date.now() - eventsCache.cachedAt > 45000) {
           if (!eventsCache.pending) {
-            eventsCache.pending = axios.get(`${API_BASE_URL}/events`, { withCredentials: true })
+            eventsCache.pending = axios.get(`${API_BASE_URL}/events`, { params: { summary: '1' }, withCredentials: true })
               .then(({ data }) => {
                 let lastSeen = Number(localStorage.getItem('swish_events_last_seen_at'));
                 if (!lastSeen) {
@@ -87,6 +87,17 @@ function BottomNav() {
           <line x1="3" y1="10" x2="21" y2="10" />
         </svg>
         <span className="nav-label-with-dot">Events{hasNewEvents && <i className="event-new-dot" aria-label="New event polls" />}</span>
+      </NavLink>
+
+      <NavLink to="/calendar" className="nav-item">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+          <circle cx="12" cy="15" r="1.5" fill="currentColor" />
+        </svg>
+        <span>Calendar</span>
       </NavLink>
 
       <NavLink to="/profile" className="nav-item">

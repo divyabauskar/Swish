@@ -26,6 +26,8 @@ let {
   getStoryViewCollec,
   getStoryLikeCollec,
   getStoryCommentCollec,
+  getPollVoteCollec,
+  getCalendarEventCollec,
   getDb,
 } = require("./config/db");
 const http = require("http");
@@ -43,6 +45,19 @@ const {
   hasDuplicateCollectionName,
   buildSavedCollectionsPayload,
 } = require("./services/savedCollections");
+const {
+  parseAndValidatePoll,
+  parseAndValidateEventDetails,
+  isPollClosed,
+  ensureWinningCalendarEventForPoll,
+  serializePollPost,
+  castPollVote,
+  closePollManually,
+  cleanupExpiredDeadlinePolls,
+  startExpiredPollCleanupScheduler,
+  updateCalendarEventByOwner,
+  notifyAllUsersOfNewEvent,
+} = require("./services/eventCalendarService");
 
 let app = express();
 let SECRET = process.env.JWT_SECRET;
@@ -403,21 +418,50 @@ io.on("connection", (socket) => {
   });
 });
 
+function getAuthCookieOptions() {
+  const isProduction = process.env.NODE_ENV === "production";
+  return {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
+    path: "/",
+  };
+}
+
 async function auth(req, res, next) {
   const token = req.cookies.token;
   if (!token) return res.status(401).send("Not logged in");
+
+  let decoded;
   try {
-    const decoded = jwt.verify(token, SECRET);
-    if (!ObjectId.isValid(decoded.id)) return res.status(401).send("Invalid token");
-    const user = await getUserCollec().findOne({ _id: new ObjectId(decoded.id) }, { projection: { role: 1, accountStatus: 1, emailVerified: 1 } });
-    if (!user) return res.status(401).send("Account not found");
+    decoded = jwt.verify(token, SECRET);
+  } catch (err) {
+    res.clearCookie("token", getAuthCookieOptions());
+    return res.status(401).send("Invalid or expired session. Please log in again.");
+  }
+
+  if (!ObjectId.isValid(decoded?.id)) {
+    res.clearCookie("token", getAuthCookieOptions());
+    return res.status(401).send("Invalid session token. Please log in again.");
+  }
+
+  try {
+    const user = await getUserCollec().findOne(
+      { _id: new ObjectId(decoded.id) },
+      { projection: { role: 1, accountStatus: 1, emailVerified: 1 } }
+    );
+    if (!user) {
+      res.clearCookie("token", getAuthCookieOptions());
+      return res.status(401).send("Account not found. Please log in again.");
+    }
     if (user.emailVerified !== true) return res.status(403).send("Verify your campus email before using Swish.");
     if (user.accountStatus === "suspended") return res.status(403).send("Your account has been suspended");
     if (user.accountStatus === "pending") return res.status(403).send("Your account is pending approval");
     req.user = { ...decoded, role: user.role };
     next();
   } catch (err) {
-    return res.status(401).send("Invalid or expired session");
+    console.error("Auth lookup error:", err);
+    return res.status(503).send("Unable to verify session right now. Please try again.");
   }
 }
 
@@ -1074,8 +1118,7 @@ app.post("/login", limitLogin, async (req, res) => {
     }
 
     let token = jwt.sign({ id: obj._id, role: obj.role }, SECRET, { expiresIn: "1d" });
-    const isProduction = process.env.NODE_ENV === "production";
-    res.cookie("token", token, { httpOnly: true, secure: isProduction, sameSite: isProduction ? "none" : "lax", maxAge: 24 * 60 * 60 * 1000 });
+    res.cookie("token", token, { ...getAuthCookieOptions(), maxAge: 24 * 60 * 60 * 1000 });
 
     res.send({ message: "Login Successful", role: obj.role });
   } catch (err) {
@@ -1191,7 +1234,7 @@ app.get("/profile/:userId", auth, async (req, res) => {
 });
 
 app.post("/logout", (req, res) => {
-  res.clearCookie("token");
+  res.clearCookie("token", getAuthCookieOptions());
   res.send("Logged out successfully");
 });
 
@@ -1684,45 +1727,141 @@ app.post(["/createPost", "/post"], auth, postImageUpload.array("images", 10), as
     if (images.some((image) => !image || !validateImageDataUrl(image, 2 * 1024 * 1024))) {
       return res.status(400).send("Every post image must be a valid JPEG, PNG, GIF, or WebP image up to 2 MB.");
     }
-    let poll = null;
-    let submittedPoll = req.body.poll;
-    if (typeof submittedPoll === "string") {
-      try { submittedPoll = JSON.parse(submittedPoll); } catch { return res.status(400).send("Poll data is invalid."); }
+    const now = new Date();
+    const authorRole = authorUser?.role || req.user.role || "Student";
+    const isStudentAuthor = authorRole === "Student";
+    const pollCheck = parseAndValidatePoll(req.body.poll, { now });
+    if (!pollCheck.valid) {
+      return res.status(400).send(pollCheck.error);
     }
-    if (submittedPoll != null && submittedPoll !== "") {
-      const question = typeof submittedPoll.question === "string" ? submittedPoll.question.trim().slice(0, 240) : "";
-      const options = Array.isArray(submittedPoll.options) ? submittedPoll.options : [];
-      if (!question || options.length < 2 || options.length > 6 || options.some((option) => typeof option?.text !== "string" || !option.text.trim())) {
-        return res.status(400).send("Polls need a question and 2 to 6 non-empty options.");
-      }
-      poll = { question, options: options.map((option) => ({ text: option.text.trim().slice(0, 120), votes: [] })) };
-    }
-    if (req.body.category === "event" && !poll) return res.status(400).send("Event posts require a poll.");
+    const poll = pollCheck.poll;
+    const category = req.body.category || "general";
+    if (category === "event" && !poll) return res.status(400).send("Event posts require a poll.");
 
-    if (!caption && !req.body.images?.length && !req.body.image) {
+    const scheduleInCalendarFlag =
+      req.body.scheduleInCalendar === true || req.body.scheduleInCalendar === "true";
+    const hasDirectEventPayload =
+      scheduleInCalendarFlag ||
+      req.body.hasEventDetails === true ||
+      req.body.hasEventDetails === "true" ||
+      Boolean(req.body.eventStart) ||
+      Boolean(req.body.eventDate) ||
+      Boolean(req.body.eventTitle) ||
+      Boolean(req.body.eventEnd) ||
+      Boolean(req.body.eventLocation) ||
+      Boolean(req.body.eventDescription);
+
+    if (isStudentAuthor && ((!poll && hasDirectEventPayload) || scheduleInCalendarFlag)) {
+      return res.status(403).send("Only faculty can schedule events directly.");
+    }
+
+    if (isStudentAuthor && poll && typeof poll.scheduleWinner !== "boolean") {
+      poll.scheduleWinner = false;
+    }
+
+    let eventDetails = null;
+    if (isStudentAuthor && poll) {
+      if (poll.scheduleWinner) {
+        const eventCheck = parseAndValidateEventDetails(req.body, {
+          isAnnouncement: false,
+          requireFuture: true,
+          now,
+        });
+        if (!eventCheck.valid) {
+          return res.status(400).send(eventCheck.error);
+        }
+        if (!eventCheck.eventDetails) {
+          return res.status(400).send("Please select a valid event date and start time.");
+        }
+        eventDetails = eventCheck.eventDetails;
+      }
+    } else {
+      const eventCheck = parseAndValidateEventDetails(req.body, {
+        isAnnouncement: !poll,
+        now,
+      });
+      if (!eventCheck.valid) {
+        return res.status(400).send(eventCheck.error);
+      }
+      eventDetails = eventCheck.eventDetails;
+    }
+
+    if (!caption && !req.body.images?.length && !req.body.image && !eventDetails?.eventTitle) {
       return res.status(400).send("Post must contain text or at least one image.");
     }
 
+    if (!poll && eventDetails) {
+      const calendarCollec = getCalendarEventCollec();
+      const eventDoc = {
+        title: eventDetails.eventTitle,
+        eventStart: eventDetails.eventStart,
+        eventEnd: eventDetails.eventEnd,
+        location: eventDetails.eventLocation,
+        description: eventDetails.eventDescription || caption,
+        sourceType: "post",
+        createdBy: authorObjectId,
+        createdByName: authorUser?.fullname || "Campus user",
+        createdByRole: authorRole,
+        isPrivateSource: Boolean(authorUser?.isPrivate),
+        createdAt: now,
+      };
+      const calRes = await calendarCollec.insertOne(eventDoc);
+      const calendarEvent = {
+        ...eventDoc,
+        _id: calRes.insertedId,
+        eventStart: eventDoc.eventStart instanceof Date ? eventDoc.eventStart.toISOString() : eventDoc.eventStart,
+        eventEnd: eventDoc.eventEnd instanceof Date ? eventDoc.eventEnd.toISOString() : eventDoc.eventEnd || null,
+      };
+      const timeZone =
+        typeof req.body.timeZone === "string" && req.body.timeZone.trim()
+          ? req.body.timeZone.trim()
+          : undefined;
+      const notificationCount = await notifyAllUsersOfNewEvent({
+        event: { ...eventDoc, _id: calRes.insertedId },
+        creatorId: authorObjectId,
+        creatorName: authorUser?.fullname || "Campus user",
+        timeZone,
+        getUserCollec,
+        getNotifCollec,
+        now,
+      });
+
+      return res.status(201).json({
+        directEvent: true,
+        calendarEventId: calRes.insertedId,
+        calendarEvent,
+        notificationCount,
+      });
+    }
+
     const newPost = {
-      title,
+      title: title || eventDetails?.eventTitle || "",
       caption,
-      category: req.body.category || "general",
-      location: req.body.location || "",
+      category,
+      location: req.body.location || eventDetails?.eventLocation || "",
       driveLink: req.body.driveLink || "",
       images,
       song: req.body.song || "",
       poll,
+      ...(eventDetails
+        ? {
+            eventDetails,
+            eventDate: eventDetails.eventStart,
+          }
+        : {}),
       archived: false,
       flagged: false,
       authorId: authorObjectId,
       authorName: authorUser?.fullname || "Campus User",
       authorPhoto: authorUser?.profilePhoto || "",
       authorRole: authorUser?.role || req.user.role || "Student",
-      createdAt: new Date(),
+      createdAt: now,
     };
 
     const result = await postCollec.insertOne(newPost);
-    res.status(201).json({ ...newPost, _id: result.insertedId });
+
+    const responsePost = poll ? serializePollPost({ ...newPost, _id: result.insertedId }, now) : { ...newPost, _id: result.insertedId };
+    res.status(201).json(responsePost);
   } catch (err) {
     console.error(">>> ERROR CREATING POST:", err);
     res.status(500).send(err.message);
@@ -1736,9 +1875,19 @@ app.get(["/getPosts", "/post"], auth, async (req, res) => {
     const parsedPage = Number.parseInt(req.query.page, 10);
     const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 50) : 30;
     const page = Number.isFinite(parsedPage) ? Math.max(parsedPage, 0) : 0;
-    // Polls are collected in Events. Exclude them before pagination so they do
-    // not take up feed slots that would otherwise contain regular campus posts.
-    const fetchedPosts = await postCollec.find({ archived: { $ne: true }, poll: null }).sort({ createdAt: -1, _id: -1 }).skip(page * limit).limit(limit + 1).toArray();
+    // Polls are collected in Events, and direct events belong exclusively on the Calendar.
+    // Exclude both before pagination so they never take up feed slots.
+    const fetchedPosts = await postCollec
+      .find({
+        archived: { $ne: true },
+        poll: null,
+        calendarEventId: { $exists: false },
+        "eventDetails.eventStart": { $exists: false },
+      })
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(page * limit)
+      .limit(limit + 1)
+      .toArray();
     const hasMore = fetchedPosts.length > limit;
     res.set("X-Has-More", String(hasMore));
     res.send(await filterPostsForViewer(fetchedPosts.slice(0, limit), req.user.id));
@@ -1747,10 +1896,458 @@ app.get(["/getPosts", "/post"], auth, async (req, res) => {
   }
 });
 
+function parseDataUrlImage(dataUrl) {
+  if (typeof dataUrl !== "string") return null;
+  const match = /^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+  if (!match) return null;
+  return {
+    mimeType: match[1].toLowerCase(),
+    buffer: Buffer.from(match[2], "base64"),
+  };
+}
+
 app.get("/events", auth, async (req, res) => {
   try {
-    const posts = await getPostCollec().find({ poll: { $ne: null }, archived: { $ne: true } }).sort({ createdAt: -1 }).limit(100).toArray();
-    res.send(await filterPostsForViewer(posts, req.user.id));
+    const now = new Date();
+    const postCollec = getPostCollec();
+
+    const activeDeadlineFilter = {
+      "poll.closed": { $ne: true },
+      $or: [
+        { "poll.deadline": null },
+        { "poll.deadline": { $exists: false } },
+        { "poll.deadline": { $gt: now } },
+      ],
+    };
+
+    if (req.query.summary === "1") {
+      const summaryPosts = await postCollec
+        .find(
+          {
+            archived: { $ne: true },
+            "poll.question": { $type: "string" },
+            "poll.options.0": { $exists: true },
+            ...activeDeadlineFilter,
+          },
+          { projection: { _id: 1, authorId: 1, createdAt: 1 } }
+        )
+        .sort({ createdAt: -1 })
+        .limit(40)
+        .toArray();
+      const visibleSummary = await filterPostsForViewer(summaryPosts, req.user.id);
+      return res.send(
+        visibleSummary.map((p) => ({ _id: p._id, createdAt: p.createdAt }))
+      );
+    }
+
+    await cleanupExpiredDeadlinePolls({
+      getPostCollec,
+      getPollVoteCollec,
+      getCalendarEventCollec,
+      now,
+    });
+
+    const posts = await postCollec
+      .aggregate([
+        {
+          $match: {
+            archived: { $ne: true },
+            "poll.question": { $type: "string" },
+            "poll.options.0": { $exists: true },
+            ...activeDeadlineFilter,
+          },
+        },
+        { $sort: { createdAt: -1 } },
+        { $limit: 50 },
+        {
+          $addFields: {
+            imageCount: { $cond: [{ $isArray: "$images" }, { $size: "$images" }, 0] },
+            hasAuthorPhoto: {
+              $and: [
+                { $eq: [{ $type: "$authorPhoto" }, "string"] },
+                { $ne: ["$authorPhoto", ""] },
+              ],
+            },
+          },
+        },
+        { $project: { images: 0, authorPhoto: 0, comments: 0 } },
+      ])
+      .toArray();
+
+    const visible = await filterPostsForViewer(posts, req.user.id);
+    const enriched = await Promise.all(
+      visible.map(async (post) => {
+        let current = post;
+        if (
+          current.poll &&
+          isPollClosed(current.poll, now) &&
+          (current.eventDetails?.eventStart || current.eventDate) &&
+          !current.poll.calendarEventId
+        ) {
+          const generated = await ensureWinningCalendarEventForPoll({
+            post: current,
+            getPostCollec,
+            getCalendarEventCollec,
+            now,
+          });
+          if (generated) {
+            current = {
+              ...current,
+              poll: {
+                ...current.poll,
+                closed: true,
+                winningOptionText: generated.title,
+                calendarEventId: generated._id,
+              },
+            };
+          }
+        }
+        return serializePollPost(current, now);
+      })
+    );
+    const linkedIds = [
+      ...new Map(
+        enriched
+          .filter((p) => p.poll?.calendarEventId && ObjectId.isValid(p.poll.calendarEventId))
+          .map((p) => [String(p.poll.calendarEventId), new ObjectId(p.poll.calendarEventId)])
+      ).values(),
+    ];
+    if (linkedIds.length > 0) {
+      const calDocs = await getCalendarEventCollec()
+        .find({ _id: { $in: linkedIds } })
+        .toArray();
+      const calMap = new Map(calDocs.map((c) => [String(c._id), c]));
+      for (const item of enriched) {
+        if (item.poll?.calendarEventId) {
+          const ev = calMap.get(String(item.poll.calendarEventId));
+          if (ev) {
+            item.calendarEvent = {
+              ...ev,
+              eventStart: ev.eventStart instanceof Date ? ev.eventStart.toISOString() : ev.eventStart,
+              updatedAt: ev.updatedAt instanceof Date ? ev.updatedAt.toISOString() : ev.updatedAt || null,
+            };
+          }
+        }
+      }
+    }
+    res.send(enriched);
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get("/post/:id/image/:index", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
+    const idx = Number.parseInt(req.params.index, 10);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 20) {
+      return res.status(400).send("Invalid image index");
+    }
+    const post = await getPostCollec().findOne(
+      { _id: new ObjectId(req.params.id), archived: { $ne: true } },
+      { projection: { authorId: 1, archived: 1, images: { $slice: [idx, 1] } } }
+    );
+    if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) {
+      return res.status(403).send("Follow this private account to view this media.");
+    }
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(String(post.authorId))) {
+      return res.status(403).send("Cannot view this media");
+    }
+    const parsed = parseDataUrlImage(post.images?.[0]);
+    if (!parsed) return res.status(404).send("Image not found");
+    res.set("Content-Type", parsed.mimeType);
+    res.set("Cache-Control", "private, max-age=600");
+    return res.send(parsed.buffer);
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.get("/users/:id/avatar", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid user ID");
+    }
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (blockedSet.has(String(req.params.id))) {
+      return res.status(404).send("Avatar not found");
+    }
+    const user = await getUserCollec().findOne(
+      { _id: new ObjectId(req.params.id) },
+      { projection: { profilePhoto: 1 } }
+    );
+    const parsed = parseDataUrlImage(user?.profilePhoto);
+    if (!parsed) return res.status(404).send("Avatar not found");
+    res.set("Content-Type", parsed.mimeType);
+    res.set("Cache-Control", "private, max-age=300");
+    return res.send(parsed.buffer);
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.get("/calendar", auth, async (req, res) => {
+  try {
+    const now = new Date();
+    const calendarCollec = getCalendarEventCollec();
+
+    await cleanupExpiredDeadlinePolls({
+      getPostCollec,
+      getPollVoteCollec,
+      getCalendarEventCollec,
+      now,
+    });
+
+    const rawEvents = await calendarCollec.find({}).sort({ eventStart: 1, _id: 1 }).limit(300).toArray();
+
+    // Enforce post privacy only when an announcement came from a private author;
+    // all non-private campus events are shared uniformly across authenticated users.
+    const privateAuthorIds = [
+      ...new Map(
+        rawEvents
+          .filter((ev) => ev.isPrivateSource && ev.createdBy && ObjectId.isValid(ev.createdBy))
+          .map((ev) => [String(ev.createdBy), new ObjectId(ev.createdBy)])
+      ).values(),
+    ];
+
+    let visiblePrivateAuthors = new Set();
+    if (privateAuthorIds.length) {
+      const follows = await getFollowCollec()
+        .find({
+          followerId: { $in: [new ObjectId(req.user.id), String(req.user.id)] },
+          followingId: { $in: privateAuthorIds },
+          status: "accepted",
+        })
+        .toArray();
+      visiblePrivateAuthors = new Set([
+        String(req.user.id),
+        ...follows.map((f) => String(f.followingId)),
+      ]);
+    }
+
+    const visibleEvents = rawEvents.filter((ev) => {
+      if (!ev.isPrivateSource) return true;
+      return ev.createdBy && visiblePrivateAuthors.has(String(ev.createdBy));
+    });
+
+    const missingRoleOwnerIds = [
+      ...new Map(
+        visibleEvents
+          .filter((ev) => !(ev.createdByRole || ev.pollCreatorRole))
+          .map((ev) => ev.pollCreatorId || ev.createdBy)
+          .filter((id) => id && ObjectId.isValid(id))
+          .map((id) => [String(id), new ObjectId(id)])
+      ).values(),
+    ];
+    const ownerRoleMap = new Map();
+    if (missingRoleOwnerIds.length > 0) {
+      const owners = await getUserCollec()
+        .find({ _id: { $in: missingRoleOwnerIds } }, { projection: { role: 1 } })
+        .toArray();
+      for (const owner of owners) {
+        ownerRoleMap.set(String(owner._id), owner.role || "");
+      }
+    }
+
+    const formatted = visibleEvents.map((ev) => {
+      const ownerId = ev.pollCreatorId || ev.createdBy;
+      const ownerRole =
+        ev.createdByRole ||
+        ev.pollCreatorRole ||
+        (ownerId ? ownerRoleMap.get(String(ownerId)) : "") ||
+        "";
+      return {
+        ...ev,
+        ownerRole,
+        eventStart: ev.eventStart instanceof Date ? ev.eventStart.toISOString() : ev.eventStart,
+        eventEnd: ev.eventEnd instanceof Date ? ev.eventEnd.toISOString() : ev.eventEnd || null,
+        updatedAt: ev.updatedAt instanceof Date ? ev.updatedAt.toISOString() : ev.updatedAt || null,
+        flagged: Boolean(ev.flagged),
+        flagReason: ev.flagReason || "",
+        flaggedByName: ev.flaggedByName || "",
+      };
+    });
+
+    const upcoming = formatted.filter((ev) => new Date(ev.eventStart).getTime() >= now.getTime());
+    res.json({ events: formatted, upcoming });
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.put("/api/events/:id", auth, async (req, res) => {
+  try {
+    const result = await updateCalendarEventByOwner({
+      eventId: req.params.id,
+      userId: req.user.id,
+      payload: req.body || {},
+      getCalendarEventCollec,
+      getPostCollec,
+      getUserCollec,
+      getNotifCollec,
+      now: new Date(),
+    });
+    if (result.status !== 200) {
+      return res.status(result.status).send(result.error);
+    }
+    return res.json({
+      event: result.event,
+      changed: result.changed,
+      changedFields: result.changedFields,
+      notificationCount: result.notificationCount,
+    });
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.patch("/api/events/:id/flag", auth, async (req, res) => {
+  try {
+    if (req.user.role !== "Faculty") {
+      return res.status(403).send("Only faculty can flag events.");
+    }
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid event ID");
+    }
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+    if (!reason) return res.status(400).send("A reason is required to flag an event");
+
+    const eventId = new ObjectId(req.params.id);
+    const calendarCollec = getCalendarEventCollec();
+    const ev = await calendarCollec.findOne({ _id: eventId });
+    if (!ev) return res.status(404).send("Event not found");
+
+    const ownerId = ev.pollCreatorId || ev.createdBy;
+    if (ownerId && String(ownerId) === String(req.user.id)) {
+      return res.status(403).send("Faculty cannot flag their own events.");
+    }
+    let ownerRole = ev.createdByRole || ev.pollCreatorRole || "";
+    if (!ownerRole && ownerId && ObjectId.isValid(ownerId)) {
+      const ownerDoc = await getUserCollec().findOne(
+        { _id: new ObjectId(ownerId) },
+        { projection: { role: 1 } }
+      );
+      ownerRole = ownerDoc?.role || "";
+    }
+    if (ownerRole === "Faculty") {
+      return res.status(403).send("Faculty events cannot be flagged.");
+    }
+
+    const flaggerUser = await getUserCollec().findOne(
+      { _id: new ObjectId(req.user.id) },
+      { projection: { fullname: 1 } }
+    );
+    const flaggedByName = flaggerUser?.fullname || "Faculty";
+    const flaggedAt = new Date();
+
+    await calendarCollec.updateOne(
+      { _id: eventId },
+      {
+        $set: {
+          flagged: true,
+          flagReason: reason,
+          flaggedBy: new ObjectId(req.user.id),
+          flaggedByName,
+          flaggedAt,
+        },
+      }
+    );
+
+    if (ownerId && ObjectId.isValid(ownerId)) {
+      await createNotificationIfNotBlocked({
+        recipientId: new ObjectId(ownerId),
+        senderId: new ObjectId(req.user.id),
+        senderName: flaggedByName,
+        type: "event_flagged",
+        eventId,
+        eventTitle: ev.title || "Campus Event",
+        flagReason: reason,
+        status: "unread",
+        createdAt: flaggedAt,
+      });
+    }
+
+    return res.send({ message: "Event flagged successfully" });
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.get("/admin/events", auth, requireAdmin, async (_req, res) => {
+  try {
+    const events = await getCalendarEventCollec()
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+    events.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
+    res.send(
+      events.map((ev) => ({
+        ...ev,
+        eventStart: ev.eventStart instanceof Date ? ev.eventStart.toISOString() : ev.eventStart,
+        eventEnd: ev.eventEnd instanceof Date ? ev.eventEnd.toISOString() : ev.eventEnd || null,
+      }))
+    );
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.delete("/api/events/:id", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid event ID");
+    }
+    const eventId = new ObjectId(req.params.id);
+    const calendarCollec = getCalendarEventCollec();
+    const ev = await calendarCollec.findOne({ _id: eventId });
+    if (!ev) return res.status(404).send("Event not found");
+
+    const isAdmin = req.user.role === "Admin";
+    const ownerId = ev.pollCreatorId || ev.createdBy;
+    const isOwner = Boolean(ownerId && String(ownerId) === String(req.user.id));
+    if (!isOwner && !isAdmin) {
+      return res.status(403).send("Only the event owner or admin can delete this event.");
+    }
+
+    await calendarCollec.deleteOne({ _id: eventId });
+
+    const linkedPostIds = [ev.pollPostId, ev.announcementPostId].filter(
+      (id) => id && ObjectId.isValid(id)
+    ).map((id) => new ObjectId(id));
+    if (linkedPostIds.length > 0) {
+      await getPostCollec().deleteMany({ _id: { $in: linkedPostIds } });
+      await getPollVoteCollec().deleteMany({ pollId: { $in: linkedPostIds } });
+    }
+
+    return res.send({ message: "Event removed" });
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.get("/post/:id", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
+    const post = await getPostCollec().findOne({
+      _id: new ObjectId(req.params.id),
+      archived: { $ne: true },
+    });
+    if (!post) return res.status(404).send("Post not found");
+    if (!(await canViewPost(req.user.id, post))) {
+      return res.status(403).send("Follow this private account to view this post.");
+    }
+    const blockedSet = await getBlockedEitherWay(req.user.id);
+    if (post.authorId && blockedSet.has(String(post.authorId))) {
+      return res.status(403).send("Cannot view this post");
+    }
+    const filtered = filterBlockedComments([post], blockedSet)[0];
+    res.json(filtered.poll ? serializePollPost(filtered, new Date()) : filtered);
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -2193,6 +2790,9 @@ app.get(["/users/search", "/api/users/search"], auth, async (req, res) => {
 
 app.delete(["/deletePost/:id", "/post/:id"], auth, async (req, res) => {
   try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
     const postCollec = getPostCollec();
     const postId = new ObjectId(req.params.id);
 
@@ -2205,6 +2805,10 @@ app.delete(["/deletePost/:id", "/post/:id"], auth, async (req, res) => {
     }
 
     await postCollec.deleteOne({ _id: postId });
+    await getPollVoteCollec().deleteMany({ pollId: postId });
+    await getCalendarEventCollec().deleteMany({
+      $or: [{ pollPostId: postId }, { announcementPostId: postId }],
+    });
     if (isAdmin) await getReportCollec().deleteMany({ postId });
     try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Post deleted successfully");
@@ -2225,6 +2829,7 @@ app.patch(["/archivePost/:id", "/post/:id/archive"], auth, async (req, res) => {
     if (!isAuthor) return res.status(403).send("Not authorized to archive this post");
 
     await postCollec.updateOne({ _id: postId }, { $set: { archived: true } });
+    await getCalendarEventCollec().deleteMany({ announcementPostId: postId });
     try { invalidateLiveDigest(); } catch (e) { console.error("[CampusPulse] Invalidation error:", e); }
     res.send("Post archived successfully");
   } catch (err) {
@@ -2444,7 +3049,26 @@ app.delete("/post/:postId/comment/:commentId", auth, async (req, res) => {
 app.get("/admin/posts", auth, requireAdmin, async (req, res) => {
   try {
     const postCollec = getPostCollec();
-    let posts = await postCollec.find({}).sort({ createdAt: -1 }).toArray();
+    const excludeMedia = req.query.includeMedia === "0";
+    let posts = excludeMedia
+      ? await postCollec
+          .aggregate([
+            { $sort: { createdAt: -1 } },
+            {
+              $addFields: {
+                imageCount: { $cond: [{ $isArray: "$images" }, { $size: "$images" }, 0] },
+                hasAuthorPhoto: {
+                  $and: [
+                    { $eq: [{ $type: "$authorPhoto" }, "string"] },
+                    { $ne: ["$authorPhoto", ""] },
+                  ],
+                },
+              },
+            },
+            { $project: { images: 0, authorPhoto: 0 } },
+          ])
+          .toArray()
+      : await postCollec.find({}).sort({ createdAt: -1 }).toArray();
     const reports = await getReportCollec().find({ postId: { $in: posts.map((post) => post._id) }, status: "open" }).sort({ createdAt: -1 }).toArray();
     const reportsByPost = new Map();
     reports.forEach((report) => {
@@ -2454,6 +3078,26 @@ app.get("/admin/posts", auth, requireAdmin, async (req, res) => {
     posts = posts.map((post) => ({ ...post, reports: reportsByPost.get(String(post._id)) || [] }));
     posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
     res.send(posts);
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get("/admin/posts/:id/media", auth, requireAdmin, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
+    const post = await getPostCollec().findOne(
+      { _id: new ObjectId(req.params.id) },
+      { projection: { images: 1, authorPhoto: 1 } }
+    );
+    if (!post) return res.status(404).send("Post not found");
+    res.send({
+      _id: post._id,
+      images: Array.isArray(post.images) ? post.images : [],
+      authorPhoto: post.authorPhoto || "",
+    });
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -2484,35 +3128,61 @@ app.patch("/post/:id/vote", auth, async (req, res) => {
     }
     const postId = new ObjectId(req.params.id);
     const userId = req.user.id;
-    const optionIndex = req.body.optionIndex;
+    const optionIndex = Number(req.body?.optionIndex);
 
     const post = await postCollec.findOne({ _id: postId });
-    if (!post) return res.status(404).send("Post not found");
+    if (!post || post.archived === true) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
 
     const blockedSet = await getBlockedEitherWay(req.user.id);
     if (post.authorId && blockedSet.has(post.authorId.toString())) {
       return res.status(403).send("Cannot interact with this post");
     }
-    if (!post.poll || !post.poll.options) return res.status(400).send("This post has no poll");
-    if (optionIndex < 0 || optionIndex >= post.poll.options.length) {
-      return res.status(400).send("Invalid option index");
-    }
 
-    const updatedOptions = post.poll.options.map((opt, idx) => {
-      const currentVotes = (opt.votes || []).filter((id) => id.toString() !== userId);
-      if (idx === optionIndex) currentVotes.push(userId);
-      return { ...opt, votes: currentVotes };
+    const now = new Date();
+    const result = await castPollVote({
+      post,
+      userId,
+      optionIndex,
+      getPostCollec,
+      getPollVoteCollec,
+      now,
     });
 
-    await postCollec.updateOne(
-      { _id: postId },
-      { $set: { "poll.options": updatedOptions } }
-    );
+    if (result.status !== 200) {
+      return res.status(result.status).send(result.error);
+    }
 
-    res.send({ options: updatedOptions });
+    res.send({ options: result.options, poll: result.poll });
   } catch (err) {
     res.status(500).send(err.message);
+  }
+});
+
+app.patch("/post/:id/close", auth, async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send("Invalid post ID");
+    }
+    const postId = new ObjectId(req.params.id);
+    const post = await getPostCollec().findOne({ _id: postId });
+    if (!post || post.archived === true) {
+      return res.status(404).send("Post not found");
+    }
+    const result = await closePollManually({
+      post,
+      userId: req.user.id,
+      getPostCollec,
+      getPollVoteCollec,
+      getCalendarEventCollec,
+      now: new Date(),
+    });
+    if (result.status !== 200) {
+      return res.status(result.status).send(result.error);
+    }
+    return res.json({ post: result.post, calendarEvent: result.calendarEvent });
+  } catch (err) {
+    return res.status(500).send(err.message);
   }
 });
 
@@ -3001,6 +3671,23 @@ app.patch("/post/:id/flag", auth, requireFacultyOrAdmin, async (req, res) => {
     const post = await postCollec.findOne({ _id: postId });
     if (!post) return res.status(404).send("Post not found");
 
+    if (req.user.role === "Faculty") {
+      if (post.authorId && String(post.authorId) === String(req.user.id)) {
+        return res.status(403).send("Faculty cannot flag their own posts or polls.");
+      }
+      let authorRole = post.authorRole || "";
+      if (!authorRole && post.authorId && ObjectId.isValid(post.authorId)) {
+        const authorUser = await userCollec.findOne(
+          { _id: new ObjectId(post.authorId) },
+          { projection: { role: 1 } }
+        );
+        authorRole = authorUser?.role || "";
+      }
+      if (authorRole === "Faculty") {
+        return res.status(403).send("Faculty posts and polls cannot be flagged.");
+      }
+    }
+
     const flaggerUser = await userCollec.findOne({ _id: new ObjectId(req.user.id) });
 
     await postCollec.updateOne(
@@ -3052,6 +3739,21 @@ app.patch("/post/:postId/comment/:commentId/flag", auth, requireFacultyOrAdmin, 
 
     const comment = (post.comments || []).find((c) => c._id?.toString() === req.params.commentId);
     if (!comment) return res.status(404).send("Comment not found");
+
+    if (req.user.role === "Faculty") {
+      if (comment.authorId && String(comment.authorId) === String(req.user.id)) {
+        return res.status(403).send("Faculty cannot flag their own comments.");
+      }
+      if (comment.authorId && ObjectId.isValid(comment.authorId)) {
+        const commentAuthor = await userCollec.findOne(
+          { _id: new ObjectId(comment.authorId) },
+          { projection: { role: 1 } }
+        );
+        if (commentAuthor?.role === "Faculty") {
+          return res.status(403).send("Faculty comments cannot be flagged.");
+        }
+      }
+    }
 
     const flaggerUser = await userCollec.findOne({ _id: new ObjectId(req.user.id) });
 
@@ -3561,6 +4263,11 @@ connectDB()
         getStoryLikeCollec,
         getStoryCommentCollec,
         storage: storyStorage,
+      });
+      startExpiredPollCleanupScheduler({
+        getPostCollec,
+        getPollVoteCollec,
+        getCalendarEventCollec,
       });
     });
   })

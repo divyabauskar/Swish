@@ -529,6 +529,70 @@
   opacity: 0.65;
 }
 
+.poll-deadline-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6dacb;
+}
+
+.event-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #241e30;
+  cursor: pointer;
+}
+
+.event-toggle-row input {
+  accent-color: #ff5c7a;
+}
+
+.event-details-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.event-details-box {
+  background: #faf5ee;
+  border: 1.5px solid #ede3d6;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.deadline-preview {
+  margin: 0;
+  font-size: 12.5px;
+  color: #241e30;
+  background: #fff;
+  border: 1px solid #ede3d6;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.deadline-preview-error {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c4294d;
+  background: #fff0f2;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+@media (max-width: 480px) {
+  .event-details-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 480px) {
   .create-post-modal-overlay {
     align-items: flex-end;

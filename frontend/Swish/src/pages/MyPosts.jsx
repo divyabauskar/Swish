@@ -5,6 +5,13 @@ import axios from 'axios';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import SavePostButton from '../components/SavePostButton';
+import {
+  formatLocalDate,
+  formatLocalTime,
+  getPollStatusDisplay,
+} from '../utils/pollDeadline';
+
+const currentTimeMs = () => Date.now();
 
 const MyPosts = () => {
   const nav = useNavigate();
@@ -13,6 +20,7 @@ const MyPosts = () => {
   const [loading, setLoading] = useState(true);
   const [openMenuId, setOpenMenuId] = useState(null);
   const [toast, setToast] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [votedPolls, setVotedPolls] = useState({});
   const [toast1, setToast1] = useState({ message: '', type: '' });
 
@@ -112,7 +120,23 @@ const MyPosts = () => {
 
     axios
       .patch(`${API_BASE_URL}/post/${postId}/vote`, { optionIndex }, { withCredentials: true })
-      .catch((err) => console.error('Error voting:', err));
+      .then((res) => {
+        if (res.data?.poll) {
+          setPosts((prev) =>
+            prev.map((p) => (p._id === postId ? { ...p, poll: res.data.poll } : p))
+          );
+        }
+      })
+      .catch((err) => {
+        console.error('Error voting:', err);
+        setPosts((prev) =>
+          prev.map((p) =>
+            p._id === postId ? { ...p, poll: { ...p.poll, options: currentOptions } } : p
+          )
+        );
+        showToast(getErrorMessage(err), 'error');
+        if (err?.response?.status === 403) setNowMs(currentTimeMs());
+      });
   };
 
   const handleLikeToggle = (postId) => {
@@ -328,15 +352,43 @@ const MyPosts = () => {
                     <strong>{post.authorName}</strong> {post.caption}
                   </p>
 
+                  {!post.poll && post.eventDetails?.eventStart && (
+                    <div className="event-meta-pill-box">
+                      {post.eventDetails.eventTitle && (
+                        <strong>{post.eventDetails.eventTitle}</strong>
+                      )}
+                      <span>
+                        📅 {formatLocalDate(post.eventDetails.eventStart)} · 🕒{' '}
+                        {formatLocalTime(post.eventDetails.eventStart)}
+                      </span>
+                      {post.eventDetails.eventLocation && (
+                        <span>📍 {post.eventDetails.eventLocation}</span>
+                      )}
+                    </div>
+                  )}
+
                   {post.poll && post.poll.options?.length > 0 && (() => {
                     const pollOptions = post.poll.options;
                     const totalVotes = pollOptions.reduce((sum, opt) => sum + (opt.votes?.length || 0), 0);
                     const myVoteIndex = pollOptions.findIndex((opt) => (opt.votes || []).includes(profile._id));
                     const hasVoted = myVoteIndex !== -1;
+                    const statusInfo = getPollStatusDisplay(post.poll, nowMs);
+                    const showPercent = hasVoted || statusInfo.isClosed;
 
                     return (
                       <div className="wa-poll">
-                        <p className="wa-poll-question">{post.poll.question}</p>
+                        <div className="wa-poll-top-row">
+                          <p className="wa-poll-question">{post.poll.question}</p>
+                          <span
+                            className={`poll-status-pill ${
+                              statusInfo.isClosed
+                                ? 'poll-status-pill--closed'
+                                : 'poll-status-pill--open'
+                            }`}
+                          >
+                            {statusInfo.label}
+                          </span>
+                        </div>
                         <div className="wa-poll-options">
                           {pollOptions.map((opt, idx) => {
                             const voteCount = opt.votes?.length || 0;
@@ -346,15 +398,17 @@ const MyPosts = () => {
                             return (
                               <div
                                 key={idx}
-                                className={`wa-poll-option ${hasVoted ? 'wa-poll-voted' : ''} ${
+                                className={`wa-poll-option ${showPercent ? 'wa-poll-voted' : ''} ${
                                   isSelected ? 'wa-poll-selected' : ''
-                                }`}
+                                } ${statusInfo.isClosed ? 'wa-poll-disabled' : ''}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (!isSelected) handleVote(post._id, idx, pollOptions);
+                                  if (!statusInfo.isClosed && !isSelected) {
+                                    handleVote(post._id, idx, pollOptions);
+                                  }
                                 }}
                               >
-                                {hasVoted && (
+                                {showPercent && (
                                   <div className="wa-poll-fill" style={{ width: `${percent}%` }}></div>
                                 )}
                                 <div className="wa-poll-option-content">
@@ -362,15 +416,25 @@ const MyPosts = () => {
                                     {isSelected && <span className="wa-poll-radio-dot"></span>}
                                   </span>
                                   <span className="wa-poll-option-text">{opt.text}</span>
-                                  {hasVoted && <span className="wa-poll-percent">{percent}%</span>}
+                                  {showPercent && <span className="wa-poll-percent">{percent}%</span>}
                                 </div>
                               </div>
                             );
                           })}
                         </div>
                         <p className="wa-poll-footer">
-                          {hasVoted ? 'Tap to change your vote' : 'Select an option'}
+                          {totalVotes} vote{totalVotes === 1 ? '' : 's'}
+                          {statusInfo.isClosed
+                            ? ' · Final results'
+                            : hasVoted
+                            ? ' · Tap to change your vote'
+                            : ' · Select an option'}
                         </p>
+                        {post.poll.winningOptionText && (
+                          <p className="poll-winner-banner">
+                            Winner: <strong>{post.poll.winningOptionText}</strong> – added to calendar
+                          </p>
+                        )}
                       </div>
                     );
                   })()}

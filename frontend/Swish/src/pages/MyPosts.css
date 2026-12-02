@@ -70,6 +70,7 @@
   height: 38px;
   border-radius: 50%;
   object-fit: cover;
+  flex-shrink: 0;
 }
 
 .ig-avatar-placeholder {
@@ -83,7 +84,12 @@
   font-size: 15px;
 }
 
-.ig-header-text { display: flex; flex-direction: column; }
+.ig-header-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
 
 .ig-username {
   font-weight: 700;
@@ -432,7 +438,6 @@
 
 /* ---------- Admin Posts page ---------- */
 .admin-archived-badge {
-  margin-left: auto;
   background: #F0E6D8;
   color: #8C8494;
   font-size: 10.5px;
@@ -441,6 +446,28 @@
   letter-spacing: 0.03em;
   padding: 4px 10px;
   border-radius: 20px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.btn-suspend {
+  background: #FF5C7A;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-family: 'Manrope', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.btn-suspend:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(255, 92, 122, 0.35);
 }
 
 .post-toast-success {
@@ -470,9 +497,8 @@
   font-weight: 700;
   padding: 3px 10px;
   border-radius: 20px;
-  margin-left: auto;
-  margin-right: 8px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .flag-badge-inline {
@@ -484,7 +510,7 @@
   font-size: 12px;
   color: #C4294D;
   font-style: italic;
-  padding: 4px 16px 0;
+  padding: 0 16px 10px;
   margin: 0;
 }
 
@@ -496,4 +522,101 @@
   font-weight: 700;
   cursor: pointer;
   margin-left: 8px;
+}
+
+/* ---------- Flag / Moderation Modal ---------- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(36, 30, 48, 0.5);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1100;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.warning-modal {
+  background: #fff;
+  width: 100%;
+  max-width: 420px;
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(36, 30, 48, 0.25);
+  box-sizing: border-box;
+  font-family: 'Manrope', sans-serif;
+  text-align: left;
+}
+
+.warning-modal h3 {
+  font-family: 'Fraunces', serif;
+  font-weight: 700;
+  font-size: 20px;
+  color: #241E30;
+  margin: 0 0 8px;
+}
+
+.warning-modal-subtitle {
+  font-size: 13px;
+  color: #6B6478;
+  margin: 0 0 16px;
+  line-height: 1.5;
+}
+
+.warning-modal textarea {
+  width: 100%;
+  min-height: 100px;
+  padding: 12px 14px;
+  border: 1.5px solid #EDE3D6;
+  border-radius: 10px;
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  color: #241E30;
+  background: #FDFAF5;
+  outline: none;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.warning-modal textarea:focus {
+  border-color: #FF5C7A;
+  box-shadow: 0 0 0 4px rgba(255, 92, 122, 0.14);
+  background: #fff;
+}
+
+.warning-modal .modal-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.warning-modal .modal-actions button[type="submit"] {
+  flex: 1;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(120deg, #FF5C7A, #FFB347);
+  color: #241E30;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.warning-modal .modal-actions button[type="button"] {
+  flex: 1;
+  padding: 12px;
+  border: 1.5px solid #EDE3D6;
+  border-radius: 10px;
+  background: #fff;
+  color: #6B6478;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.warning-modal .modal-actions button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
