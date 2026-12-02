@@ -1921,7 +1921,12 @@ function createStoriesRouter(deps) {
           // Best-effort cleanup
         }
       }
-      return res.status(500).send(err.message || "Could not reshare story.");
+      if (err && err.code === "ENOENT") {
+        return res
+          .status(410)
+          .send("The original story's media is no longer available, so it can't be added to your story.");
+      }
+      return res.status(500).send("Could not reshare story.");
     }
   });
 

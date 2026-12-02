@@ -137,6 +137,11 @@ function getStoryLikeCollec() {
   return db.collection("storyLikes");
 }
 
+function getDb() {
+  if (!db) throw new Error("Database not connected yet");
+  return db;
+}
+
 function getStoryCommentCollec() {
   if (!db) throw new Error("Database not connected yet");
   return db.collection("storyComments");
@@ -145,6 +150,7 @@ function getStoryCommentCollec() {
 module.exports = {
   connectDB,
   pingDB,
+  getDb,
   getUserCollec,
   getPostCollec,
   getFollowCollec,

@@ -26,6 +26,7 @@ let {
   getStoryViewCollec,
   getStoryLikeCollec,
   getStoryCommentCollec,
+  getDb,
 } = require("./config/db");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -34,6 +35,7 @@ const { invalidateLiveDigest } = require("./services/digest/revalidation");
 const { startDigestScheduler } = require("./services/digest/scheduler");
 const digestDataAccess = require("./services/digest/dataAccess");
 const { createDiskStoryStorage } = require("./services/storyStorage");
+const { createGridFsStoryStorage } = require("./services/storyStorageGridFs");
 const { startStoryCleanupScheduler } = require("./services/storyService");
 const { createStoriesRouter } = require("./routes/stories");
 const {
@@ -161,7 +163,7 @@ io.use((socket, next) => {
 io.on("connection", (socket) => {
   const chatRoom = `campus-${socket.user.role || "Student"}`;
   socket.join(chatRoom);
-  socket.on("campus_message", async (data = {}, acknowledge = () => {}) => {
+  socket.on("campus_message", async (data = {}, acknowledge = () => { }) => {
     try {
       const text = data?.text?.trim() || "";
       const image = data?.image || null;
@@ -295,7 +297,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on("campus_group_join", async ({ groupId }, acknowledge = () => {}) => {
+  socket.on("campus_group_join", async ({ groupId }, acknowledge = () => { }) => {
     try {
       if (!ObjectId.isValid(groupId)) return acknowledge({ ok: false, message: "Invalid group." });
       const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": socket.user.id });
@@ -311,7 +313,7 @@ io.on("connection", (socket) => {
     if (ObjectId.isValid(groupId)) socket.leave(`campus-group-${groupId}`);
   });
 
-  socket.on("campus_group_message", async (data = {}, acknowledge = () => {}) => {
+  socket.on("campus_group_message", async (data = {}, acknowledge = () => { }) => {
     try {
       const { groupId } = data;
       if (!ObjectId.isValid(groupId)) return acknowledge({ ok: false, message: "This group chat is no longer available. Refresh and try again." });
@@ -3516,7 +3518,11 @@ app.patch("/reports/:reportId/review", auth, requireFacultyOrAdmin, async (req, 
     res.status(500).send(err.message);
   }
 });
-const storyStorage = createDiskStoryStorage();
+
+const storyStorage =
+  process.env.STORY_STORAGE === "disk"
+    ? createDiskStoryStorage()
+    : createGridFsStoryStorage(getDb);
 app.use(
   "/stories",
   createStoriesRouter({
