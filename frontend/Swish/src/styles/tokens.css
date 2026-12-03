@@ -1,0 +1,49 @@
+:root {
+  /* Core Palette — Swish APSIT Editorial Campus Theme */
+  --sw-navy: #071A36;
+  --sw-navy-hover: #0E274D;
+  --sw-navy-soft: rgba(7, 26, 54, 0.08);
+  --sw-navy-softer: rgba(7, 26, 54, 0.04);
+
+  --sw-bg-main: #FAF8F3;
+  --sw-bg-sidebar: #F5F2ED;
+  --sw-bg-card: #FFFFFF;
+  --sw-bg-subtle: #F3EFE8;
+  --sw-bg-muted: #ECE7DF;
+  --sw-bg-input: #FAF8F4;
+
+  --sw-text-primary: #182235;
+  --sw-text-secondary: #686E78;
+  --sw-text-muted: #8A8A86;
+
+  --sw-border: #E9E5DE;
+  --sw-border-strong: #DAD4CA;
+
+  --sw-accent-red: #C75A49;
+  --sw-accent-red-hover: #B14B3B;
+  --sw-badge-soft-bg: #FCEDEA;
+  --sw-badge-soft-border: #F5D5CE;
+
+  --sw-success: #1E6B4B;
+  --sw-success-bg: #ECF7F2;
+
+  /* Typography */
+  --sw-font-serif: 'Fraunces', Georgia, serif;
+  --sw-font-sans: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Radii & Elevation */
+  --sw-radius-card: 12px;
+  --sw-radius-lg: 14px;
+  --sw-radius-md: 10px;
+  --sw-radius-sm: 8px;
+  --sw-radius-pill: 999px;
+
+  --sw-shadow-xs: 0 1px 2px rgba(7, 26, 54, 0.04);
+  --sw-shadow-sm: 0 2px 8px rgba(7, 26, 54, 0.05);
+  --sw-shadow-md: 0 8px 24px rgba(7, 26, 54, 0.08);
+  --sw-shadow-lg: 0 20px 50px rgba(7, 26, 54, 0.14);
+
+  /* Layout */
+  --sw-sidebar-w: 244px;
+  --sw-right-w: 312px;
+}

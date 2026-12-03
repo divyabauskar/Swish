@@ -10,13 +10,12 @@
 }
 
 .create-post-card {
-  background: #FFFFFF;
+  background: var(--sw-bg-card, #FFFFFF);
   width: 100%;
-  max-width: 580px;
-  border-radius: 24px;
-  padding: 36px 32px;
-  box-shadow: 0 16px 40px rgba(36, 30, 48, 0.06);
-  border: 1px solid rgba(36, 30, 48, 0.05);
+  border-radius: var(--sw-radius-card, 12px);
+  padding: 28px;
+  box-shadow: var(--sw-shadow-xs);
+  border: 1px solid var(--sw-border, #E9E5DE);
 }
 
 .create-post-header {
@@ -513,15 +512,15 @@
   flex: 1;
   padding: 12px;
   border: 0;
-  background: linear-gradient(120deg, #ff5c7a, #ffb347);
-  color: #241e30;
+  background: var(--sw-navy, #071A36);
+  color: #FFFFFF;
 }
 
 .create-post-modal-actions button[type="button"] {
   padding: 12px 18px;
-  border: 1.5px solid #ede3d6;
+  border: 1px solid var(--sw-border-strong, #DAD4CA);
   background: #fff;
-  color: #6b6478;
+  color: var(--sw-text-primary, #182235);
 }
 
 .create-post-modal-actions button:disabled {

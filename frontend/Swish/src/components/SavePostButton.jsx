@@ -2,6 +2,7 @@ import { API_BASE_URL } from '../config/api';
 import { useState } from 'react';
 import axios from 'axios';
 import SaveCollectionModal from './SaveCollectionModal';
+import { BookmarkIcon } from './ui/Icons';
 
 export default function SavePostButton({
   postId,
@@ -10,6 +11,7 @@ export default function SavePostButton({
   onChange,
   onCollectionsChange,
   onError,
+  showLabel = false,
 }) {
   const [saved, setSaved] = useState(Boolean(initialSaved));
   const [prevInitialSaved, setPrevInitialSaved] = useState(Boolean(initialSaved));
@@ -60,23 +62,14 @@ export default function SavePostButton({
     <>
       <button
         type="button"
-        className={`ig-action-btn ig-save-btn ${saved ? 'saved' : ''}`}
+        className={`ig-action-btn ig-save-btn sw-save-btn-override ${saved ? 'saved' : ''}`}
         aria-label={saved ? 'Manage saved collections' : 'Save post'}
         aria-pressed={saved}
         disabled={saving}
         onClick={handleClick}
       >
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill={saved ? 'currentColor' : 'none'}
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-        >
-          <path d="M6 3h12v18l-6-4-6 4z" />
-        </svg>
+        <BookmarkIcon size={18} filled={saved} />
+        {showLabel && <span>{saved ? 'Saved' : 'Save'}</span>}
       </button>
 
       {modalOpen && (

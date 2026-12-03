@@ -1,11 +1,13 @@
 import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import './MyPosts.css';
+import './AdminPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { LogOutIcon } from '../components/ui/Icons';
 
 function AdminPosts() {
+  const nav = useNavigate();
   const [posts, setPosts] = useState([]);
   const [eventsList, setEventsList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -152,22 +154,58 @@ function AdminPosts() {
       .finally(() => setSendingWarning(false));
   };
 
+  const handleLogout = async () => {
+    if (!window.confirm('Sign out of Swish on this browser?')) return;
+    try {
+      await axios.post(`${API_BASE_URL}/logout`, {}, { withCredentials: true });
+      nav('/login', { replace: true });
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+    }
+  };
+
   return (
-    <div className="myposts-container" onClick={() => setOpenMenuId(null)}>
-      <div className="myposts-header">
-        <Link to="/admin-dashboard" className="back-btn">‹ Back</Link>
-        <h2>Manage Posts &amp; Events</h2>
-      </div>
-
-      {toast.message && (
-        <div className={`post-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`}>
-          {toast.message}
+    <div className="admin-posts-shell" onClick={() => setOpenMenuId(null)}>
+      <div className="admin-posts-container">
+        <div className="admin-topbar">
+          <div className="admin-brand">
+            <span className="admin-brand-logo">Swish</span>
+            <span className="admin-brand-pill">APSIT</span>
+            <span className="admin-brand-sub">A.P. Shah Institute of Technology • Admin Console</span>
+          </div>
         </div>
-      )}
 
-      {!loading && eventsList.length > 0 && (
-        <div className="myposts-feed" style={{ marginBottom: 24 }}>
-          <h3 style={{ margin: '0 0 8px' }}>Scheduled &amp; Flagged Events</h3>
+        <header className="admin-page-header">
+          <div className="admin-page-header-copy">
+            <h1>Manage Posts &amp; Events</h1>
+            <p className="admin-page-subtitle">
+              Review flagged campus posts, event schedules, and reported discussions across APSIT.
+            </p>
+          </div>
+          <div className="admin-header-actions">
+            <Link to="/admin-dashboard" className="admin-back-btn">
+              &larr; Back to Dashboard
+            </Link>
+            <button type="button" className="admin-logout-btn" onClick={handleLogout}>
+              <LogOutIcon size={16} />
+              <span>Log out</span>
+            </button>
+          </div>
+        </header>
+
+        {toast.message && (
+          <div className={`post-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`}>
+            {toast.message}
+          </div>
+        )}
+
+        {!loading && eventsList.length > 0 && (
+          <section className="admin-posts-section">
+            <div className="admin-posts-section-head">
+              <h2>Scheduled &amp; Flagged Events</h2>
+              <span className="admin-posts-count">{eventsList.length}</span>
+            </div>
+            <div className="myposts-feed">
           {eventsList.map((ev) => {
             const ownerId = ev.pollCreatorId || ev.createdBy;
             return (
@@ -231,17 +269,23 @@ function AdminPosts() {
               </div>
             );
           })}
-        </div>
-      )}
+            </div>
+          </section>
+        )}
 
-      {loading && <p className="no-posts-text">Loading posts...</p>}
+        {loading && <p className="no-posts-text">Loading posts...</p>}
 
-      {!loading && posts.length === 0 && (
-        <p className="no-posts-text">No posts found.</p>
-      )}
+        {!loading && posts.length === 0 && (
+          <p className="no-posts-text">No posts found.</p>
+        )}
 
-      {!loading && posts.length > 0 && (
-        <div className="myposts-feed">
+        {!loading && posts.length > 0 && (
+          <section className="admin-posts-section">
+            <div className="admin-posts-section-head">
+              <h2>Campus Posts</h2>
+              <span className="admin-posts-count">{posts.length}</span>
+            </div>
+            <div className="myposts-feed">
           {posts.map((post) => {
             const comments = post.comments || [];
 
@@ -362,35 +406,37 @@ function AdminPosts() {
               </div>
             );
           })}
-        </div>
-      )}
+            </div>
+          </section>
+        )}
 
-      {warningTarget && (
-        <div className="modal-overlay" onClick={closeWarningModal}>
-          <div className="warning-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Send Warning</h3>
-            <p className="warning-modal-subtitle">
-              To <strong>{warningTarget.name}</strong> — explain why this account may be suspended if the behavior continues.
-            </p>
-            <form onSubmit={handleSendWarning}>
-              <textarea
-                placeholder="Write the reason for this warning..."
-                value={warningReason}
-                onChange={(e) => setWarningReason(e.target.value)}
-                required
-              />
-              <div className="modal-actions">
-                <button type="submit" disabled={sendingWarning}>
-                  {sendingWarning ? 'Sending...' : 'Send Warning'}
-                </button>
-                <button type="button" onClick={closeWarningModal} disabled={sendingWarning}>
-                  Cancel
-                </button>
-              </div>
-            </form>
+        {warningTarget && (
+          <div className="modal-overlay" onClick={closeWarningModal}>
+            <div className="warning-modal" onClick={(e) => e.stopPropagation()}>
+              <h3>Send Warning</h3>
+              <p className="warning-modal-subtitle">
+                To <strong>{warningTarget.name}</strong> — explain why this account may be suspended if the behavior continues.
+              </p>
+              <form onSubmit={handleSendWarning}>
+                <textarea
+                  placeholder="Write the reason for this warning..."
+                  value={warningReason}
+                  onChange={(e) => setWarningReason(e.target.value)}
+                  required
+                />
+                <div className="modal-actions">
+                  <button type="submit" disabled={sendingWarning}>
+                    {sendingWarning ? 'Sending...' : 'Send Warning'}
+                  </button>
+                  <button type="button" onClick={closeWarningModal} disabled={sendingWarning}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

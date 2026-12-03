@@ -8,12 +8,12 @@
 
 /* ---------- Profiles Discovery Section ---------- */
 .explore-profiles-section {
-  background: #FFFFFF;
-  border: 1.5px solid #F0E6D8;
-  border-radius: 16px;
-  padding: 16px 18px;
+  background: var(--sw-bg-card, #FFFFFF);
+  border: 1px solid var(--sw-border, #E9E5DE);
+  border-radius: var(--sw-radius-card, 12px);
+  padding: 18px;
   margin-bottom: 24px;
-  box-shadow: 0 4px 16px rgba(36, 30, 48, 0.04);
+  box-shadow: var(--sw-shadow-xs);
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -27,10 +27,10 @@
 }
 
 .explore-section-title {
-  font-family: 'Fraunces', serif;
-  font-size: 17px;
+  font-family: var(--sw-font-serif);
+  font-size: 18px;
   font-weight: 700;
-  color: #241E30;
+  color: var(--sw-navy, #071A36);
   margin: 0;
 }
 

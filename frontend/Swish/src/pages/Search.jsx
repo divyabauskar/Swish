@@ -2,9 +2,14 @@ import { API_BASE_URL } from '../config/api';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import Navbar from '../components/Navbar';
-import BottomNav from '../components/BottomNav';
-import '../components/Layout.css';
+import AppLayout from '../components/AppLayout';
+import {
+  EmptyState,
+  LoadingState,
+  PageHeader,
+  UserAvatar,
+} from '../components/ui/Primitives';
+import { PlusIcon, SearchIcon } from '../components/ui/Icons';
 import './Profile.css';
 import './Search.css';
 
@@ -16,19 +21,16 @@ function Search() {
   const [actionLoading, setActionLoading] = useState({});
   const debounceTimer = useRef(null);
 
-  // Live search as user types
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
-      setResults([]);
-      setLoading(false);
-      return;
+      return undefined;
     }
 
-    setLoading(true);
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
 
     debounceTimer.current = setTimeout(() => {
+      setLoading(true);
       axios
         .get(`${API_BASE_URL}/users/search?q=${encodeURIComponent(trimmed)}`, {
           withCredentials: true,
@@ -48,7 +50,6 @@ function Search() {
     };
   }, [query]);
 
-  // Follow action handler for search results
   const handleFollowAction = async (targetUser) => {
     const targetId = targetUser._id;
     if (actionLoading[targetId]) return;
@@ -110,166 +111,130 @@ function Search() {
   };
 
   return (
-    <div className="page-wrapper">
-      <BottomNav />
+    <AppLayout>
+      <PageHeader
+        title="Search Campus"
+        subtitle="Find APSIT students, peers, and faculty across departments by name or email."
+      />
 
-      <div className="app-shell">
-        <Navbar />
+      <div className="search-input-box" style={{ marginBottom: 18 }}>
+        <span className="search-input-icon">
+          <SearchIcon size={18} />
+        </span>
 
-        <div className="search-page-header">
-          <p className="eyebrow">Find People</p>
-          <h1>Search Campus</h1>
-          <p className="subtext">
-            Search for students, friends, and faculty across departments by name or username.
-          </p>
+        <input
+          type="text"
+          className="search-text-input"
+          placeholder="Search by name, username, or department..."
+          value={query}
+          onChange={(e) => {
+            const val = e.target.value;
+            setQuery(val);
+            if (!val.trim()) {
+              setResults([]);
+              setLoading(false);
+            }
+          }}
+          autoFocus
+        />
 
-          <div className="search-input-box">
-            <span className="search-input-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="7" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-            </span>
+        {query && (
+          <button
+            type="button"
+            className="search-clear-btn"
+            onClick={() => {
+              setQuery('');
+              setResults([]);
+              setLoading(false);
+            }}
+            title="Clear search"
+          >
+            ✕
+          </button>
+        )}
+      </div>
 
-            <input
-              type="text"
-              className="search-text-input"
-              placeholder="Search by name, username, or department..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoFocus
-            />
+      <div>
+        {loading && <LoadingState message="Searching campus…" />}
 
-            {query && (
-              <button
-                type="button"
-                className="search-clear-btn"
-                onClick={() => setQuery('')}
-                title="Clear search"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        </div>
+        {!loading && query.trim() && results.length === 0 && (
+          <EmptyState
+            title="No matching people found"
+            description={`No campus users matched "${query}". Try checking the spelling or searching by department.`}
+          />
+        )}
 
-        {/* Results List */}
-        <div className="search-results-container">
-          {loading && <p className="no-posts-text">Searching campus...</p>}
+        {!loading && !query.trim() && (
+          <EmptyState
+            title="Search for anyone at APSIT"
+            description="Type a student or faculty name or department above to connect."
+          />
+        )}
 
-          {!loading && query.trim() && results.length === 0 && (
-            <div className="search-empty-state">
-              <span className="search-empty-icon">🔍</span>
-              <p className="search-empty-title">No matching people found</p>
-              <p className="search-empty-subtext">
-                No campus users matched "{query}". Try checking the spelling or searching by department.
-              </p>
-            </div>
-          )}
+        {!loading && results.length > 0 && (
+          <div className="search-results-list">
+            {results.map((user) => {
+              const isActioning = !!actionLoading[user._id];
+              const displayName = user.fullname || user.fullName || 'Campus User';
+              const meta = [user.role || 'Student', user.department].filter(Boolean).join(' · ');
+              const status = user.relationshipStatus || 'none';
 
-          {!loading && !query.trim() && (
-            <div className="search-empty-state">
-              <span className="search-empty-icon">👥</span>
-              <p className="search-empty-title">Search for anyone on campus</p>
-              <p className="search-empty-subtext">
-                Type a name or department to find other students and faculty.
-              </p>
-            </div>
-          )}
-
-          {!loading && results.length > 0 && (
-            <div className="search-results-list">
-              {results.map((user) => {
-                const isActioning = !!actionLoading[user._id];
-                const displayName = user.fullname || user.fullName || 'Campus User';
-
-                return (
-                  <div className="search-user-card" key={user._id}>
-                    <div
-                      className="search-user-left"
-                      onClick={() => nav(`/profile/${user._id}`)}
-                    >
-                      {user.profilePhoto ? (
-                        <img src={user.profilePhoto} alt="" className="search-user-avatar" />
-                      ) : (
-                        <div className="search-user-avatar-placeholder">
-                          {displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-
-                      <div className="search-user-info">
-                        <p className="search-user-name">{displayName}</p>
-                        <p className="search-user-meta">
-                          {user.department ? `${user.department} • ` : ''}
-                          {user.role || 'Student'}
-                          {user.followerCount !== undefined
-                            ? ` • ${user.followerCount} ${
-                                user.followerCount === 1 ? 'follower' : 'followers'
-                              }`
-                            : ''}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="search-user-right">
-                      {user.relationshipStatus === 'none' && (
-                        <button
-                          type="button"
-                          className="btn-explore-follow"
-                          style={{ minWidth: '85px', padding: '7px 14px' }}
-                          disabled={isActioning}
-                          onClick={() => handleFollowAction(user)}
-                        >
-                          {isActioning ? '...' : 'Follow'}
-                        </button>
-                      )}
-
-                      {user.relationshipStatus === 'requested' && (
-                        <button
-                          type="button"
-                          className="btn-explore-requested"
-                          style={{ minWidth: '85px', padding: '7px 14px' }}
-                          disabled={isActioning}
-                          onClick={() => handleFollowAction(user)}
-                          title="Click to cancel follow request"
-                        >
-                          {isActioning ? '...' : 'Requested'}
-                        </button>
-                      )}
-
-                      {user.relationshipStatus === 'following' && (
-                        <button
-                          type="button"
-                          className="btn-explore-following"
-                          style={{ minWidth: '85px', padding: '7px 14px' }}
-                          disabled={isActioning}
-                          onClick={() => handleFollowAction(user)}
-                          title="Click to unfollow"
-                        >
-                          {isActioning ? '...' : 'Following'}
-                        </button>
-                      )}
-
-                      {user.relationshipStatus === 'follow_back' && (
-                        <button
-                          type="button"
-                          className="btn-explore-follow-back"
-                          style={{ minWidth: '85px', padding: '7px 14px' }}
-                          disabled={isActioning}
-                          onClick={() => handleFollowAction(user)}
-                        >
-                          {isActioning ? '...' : 'Follow Back'}
-                        </button>
-                      )}
+              return (
+                <div className="search-person-card" key={user._id}>
+                  <div
+                    className="search-person-left"
+                    onClick={() => nav(`/profile/${user._id}`)}
+                  >
+                    <UserAvatar src={user.profilePhoto} name={displayName} size="md" />
+                    <div className="search-person-copy">
+                      <p className="search-person-name">{displayName}</p>
+                      <p className="search-person-meta">{meta}</p>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+
+                  {status === 'none' ? (
+                    <button
+                      type="button"
+                      className="search-person-plus-btn"
+                      aria-label={`Follow ${displayName}`}
+                      title={`Follow ${displayName}`}
+                      disabled={isActioning}
+                      onClick={() => handleFollowAction(user)}
+                    >
+                      {isActioning ? '…' : <PlusIcon size={16} />}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`search-person-status-btn ${
+                        status === 'follow_back' ? 'search-person-status-btn--accent' : ''
+                      }`}
+                      disabled={isActioning}
+                      onClick={() => handleFollowAction(user)}
+                      title={
+                        status === 'requested'
+                          ? 'Click to cancel follow request'
+                          : status === 'following'
+                          ? 'Click to unfollow'
+                          : 'Follow back'
+                      }
+                    >
+                      {isActioning
+                        ? '…'
+                        : status === 'requested'
+                        ? 'Requested'
+                        : status === 'following'
+                        ? 'Following'
+                        : 'Follow Back'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
-    </div>
+    </AppLayout>
   );
 }
 

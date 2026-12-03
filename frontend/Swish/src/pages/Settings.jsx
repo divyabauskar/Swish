@@ -2,12 +2,30 @@ import { API_BASE_URL } from '../config/api';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import BottomNav from '../components/BottomNav';
+import AppLayout from '../components/AppLayout';
 import SavePostButton from '../components/SavePostButton';
 import StoryViewerModal from '../components/StoryViewerModal';
+import {
+  Card,
+  EmptyState,
+  LoadingState,
+  PageHeader,
+  SecondaryButton,
+  SettingsSection,
+  ToggleSwitch,
+  UserAvatar,
+} from '../components/ui/Primitives';
+import {
+  ArchiveIcon,
+  BookmarkIcon,
+  ChevronRightIcon,
+  HeartIcon,
+  LogOutIcon,
+} from '../components/ui/Icons';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import '../components/Stories.css';
 import './MyPosts.css';
+import './Settings.css';
 
 const API = API_BASE_URL;
 
@@ -83,7 +101,16 @@ function StoryArchiveTile({ story, onOpen }) {
     </button>
   );
 }
-function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsChange, onError }) {
+
+function FullPost({
+  post,
+  liked,
+  canSave,
+  isSaved,
+  onSaveChange,
+  onCollectionsChange,
+  onError,
+}) {
   return (
     <article className="ig-post settings-ig-post">
       <div className="ig-post-header">
@@ -102,7 +129,14 @@ function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsCh
       {!!post.images?.length && (
         <div className="ig-image-scroll">
           {post.images.map((image, index) => (
-            <img loading="lazy" decoding="async" key={index} src={image} alt="Post" className="ig-image" />
+            <img
+              loading="lazy"
+              decoding="async"
+              key={index}
+              src={image}
+              alt="Post"
+              className="ig-image"
+            />
           ))}
         </div>
       )}
@@ -153,9 +187,7 @@ function FullPost({ post, liked, canSave, isSaved, onSaveChange, onCollectionsCh
           </div>
         )}
         {post.createdAt && (
-          <p className="ig-timestamp">
-            {new Date(post.createdAt).toLocaleDateString()}
-          </p>
+          <p className="ig-timestamp">{new Date(post.createdAt).toLocaleDateString()}</p>
         )}
       </div>
     </article>
@@ -189,9 +221,7 @@ function CollectionCover({ collection }) {
   }
   return (
     <div className="settings-collection-empty-cover" aria-hidden="true">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M6 3h12v18l-6-4-6 4z" />
-      </svg>
+      <BookmarkIcon size={26} />
     </div>
   );
 }
@@ -202,12 +232,18 @@ export default function Settings() {
   const [profile, setProfile] = useState(null);
   const [section, setSection] = useState(() => {
     const requested = new URLSearchParams(location.search).get('section');
-    return requested === 'archive' ? 'archive' : 'privacy';
+    if (requested === 'archive') return 'archive';
+    if (requested === 'liked') return 'liked';
+    if (requested === 'saved') return 'saved';
+    return 'overview';
   });
+
   const [items, setItems] = useState([]);
+  const [likedCount, setLikedCount] = useState(null);
   const [blocked, setBlocked] = useState([]);
   const [error, setError] = useState('');
   const [selectedPost, setSelectedPost] = useState(null);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
 
   const [archiveStories, setArchiveStories] = useState([]);
   const [archiveLoading, setArchiveLoading] = useState(() => section === 'archive');
@@ -226,12 +262,12 @@ export default function Settings() {
   const [renameDraft, setRenameDraft] = useState('');
   const [collectionBusy, setCollectionBusy] = useState(false);
 
-  const fetchBlocked = () => {
+  const fetchBlocked = useCallback(() => {
     axios
       .get(`${API}/settings/blocked`, { withCredentials: true })
       .then(({ data }) => setBlocked(Array.isArray(data) ? data : []))
       .catch(() => {});
-  };
+  }, []);
 
   const fetchSavedCollections = useCallback(async () => {
     try {
@@ -260,22 +296,62 @@ export default function Settings() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     axios
       .get(`${API}/profile`, { withCredentials: true })
-      .then(({ data }) => setProfile(data))
+      .then(({ data }) => {
+        if (active) setProfile(data);
+      })
       .catch(() => nav('/login'));
-    fetchBlocked();
+    axios
+      .get(`${API}/settings/blocked`, { withCredentials: true })
+      .then(({ data }) => {
+        if (active) setBlocked(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {});
+    axios
+      .get(`${API}/saved/collections`, { withCredentials: true })
+      .then(({ data }) => {
+        if (active) {
+          setSavedSummary({
+            allSaved: data?.allSaved || null,
+            collections: data?.collections || [],
+          });
+        }
+      })
+      .catch(() => {});
+    axios
+      .get(`${API}/settings/posts/liked`, { withCredentials: true })
+      .then(({ data }) => {
+        if (active && Array.isArray(data)) setLikedCount(data.length);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [nav]);
 
   useEffect(() => {
-    if (section === 'blocked') {
-      fetchBlocked();
+    if (section === 'overview') {
+      let active = true;
+      axios
+        .get(`${API}/settings/blocked`, { withCredentials: true })
+        .then(({ data }) => {
+          if (active) setBlocked(Array.isArray(data) ? data : []);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
     }
     if (section === 'archive') {
       let active = true;
       const targetStoryId = new URLSearchParams(location.search).get('storyId');
       axios
-        .get(`${API}/stories/archive`, { params: { page: 0, limit: 24 }, withCredentials: true })
+        .get(`${API}/stories/archive`, {
+          params: { page: 0, limit: 24 },
+          withCredentials: true,
+        })
         .then(async ({ data }) => {
           if (!active) return;
           const loaded = Array.isArray(data?.stories) ? data.stories : [];
@@ -309,7 +385,7 @@ export default function Settings() {
         active = false;
       };
     }
-  }, [section, location.search]);
+  }, [section, location.search, fetchBlocked]);
 
   const handleLoadMoreArchive = async () => {
     if (archiveLoadingMore || !archiveHasMore) return;
@@ -340,7 +416,11 @@ export default function Settings() {
       axios
         .get(`${API}/settings/posts/liked`, { withCredentials: true })
         .then(({ data }) => {
-          if (active) setItems(data || []);
+          if (active) {
+            const list = data || [];
+            setItems(list);
+            setLikedCount(list.length);
+          }
         })
         .catch((e) => {
           if (active) setError(getErrorMessage(e, 'Could not load posts'));
@@ -393,6 +473,9 @@ export default function Settings() {
   }, [section, activeCollectionId]);
 
   const setPrivacy = async (isPrivate) => {
+    if (savingPrivacy) return;
+    setSavingPrivacy(true);
+    setError('');
     try {
       const { data } = await axios.patch(
         `${API}/settings/privacy`,
@@ -403,10 +486,13 @@ export default function Settings() {
       window.dispatchEvent(new CustomEvent('swish:stories-refresh'));
     } catch {
       setError('Could not update privacy setting');
+    } finally {
+      setSavingPrivacy(false);
     }
   };
 
   const logout = async () => {
+    if (!window.confirm('Sign out of Swish on this browser?')) return;
     await axios.post(`${API}/logout`, {}, { withCredentials: true });
     nav('/login');
   };
@@ -422,7 +508,7 @@ export default function Settings() {
         fetchBlocked();
       }
     } catch (err) {
-      setError(err.response?.data || 'Could not unblock user');
+      setError(getErrorMessage(err, 'Could not unblock user'));
     }
   };
 
@@ -515,6 +601,18 @@ export default function Settings() {
     }
   };
 
+  const openSection = (nextSection) => {
+    setItems([]);
+    setError('');
+    setSelectedPost(null);
+    setActiveCollection(null);
+    setEditingCollection(false);
+    setShowCreateCollection(false);
+    if (nextSection === 'archive') setArchiveLoading(true);
+    if (nextSection === 'saved') setCollectionsLoading(true);
+    setSection(nextSection);
+  };
+
   const allSavedCard = savedSummary.allSaved || {
     _id: 'all',
     name: 'All saved posts',
@@ -524,434 +622,565 @@ export default function Settings() {
   };
 
   return (
-    <div className="page-wrapper">
-      <main className="app-shell settings-page">
-        <header>
-          <button onClick={() => nav(-1)}>‹ Back</button>
-          <h1>Settings</h1>
-        </header>
-        {error && <p role="alert">{error}</p>}
-        <nav className="settings-tabs">
-          {[
-            ['privacy', 'Privacy'],
-            ['liked', 'Liked'],
-            ['saved', 'Saved'],
-            ['blocked', 'Blocked accounts'],
-            ['archive', 'Stories Archive'],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              className={section === key ? 'selected' : ''}
-              onClick={() => {
-                setItems([]);
-                setError('');
-                setSelectedPost(null);
-                setActiveCollection(null);
-                setEditingCollection(false);
-                setShowCreateCollection(false);
-                if (key === 'archive') setArchiveLoading(true);
-                setSection(key);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+    <AppLayout profile={profile}>
+      <PageHeader
+        title="Settings"
+        subtitle="Manage account privacy, post visibility, saved activity, and blocked accounts."
+      />
 
-        {section === 'privacy' && (
-          <section className="settings-card">
-            <h2>Account privacy</h2>
-            <p>Choose who can see your profile and posts.</p>
-            <label className="privacy-row">
-              <span>
-                <b>Private account</b>
-                <small>Only approved followers can see your posts.</small>
-              </span>
-              <input
-                type="checkbox"
-                checked={!!profile?.isPrivate}
-                onChange={(e) => setPrivacy(e.target.checked)}
+      {error && (
+        <p className="st-alert" role="alert">
+          {error}
+        </p>
+      )}
+
+      {section === 'overview' && (
+        <>
+          {/* Profile Summary Card */}
+          <Card className="st-profile-card">
+            <div className="st-profile-left">
+              <UserAvatar
+                src={profile?.profilePhoto}
+                name={profile?.fullname || 'Campus Member'}
+                size="lg"
               />
-            </label>
-          </section>
-        )}
-
-        {section === 'blocked' && (
-          <section className="settings-card">
-            <h2>Blocked accounts</h2>
-            {blocked.length ? (
-              blocked.map((user) => {
-                const displayName = user.fullname || user.fullName || 'Campus user';
-                const meta = [user.role, user.department].filter(Boolean).join(' • ');
-                return (
-                  <div className="setting-person" key={user._id}>
-                    <div className="setting-person-info">
-                      {user.profilePhoto ? (
-                        <img
-                          src={user.profilePhoto}
-                          alt={displayName}
-                          className="setting-person-avatar"
-                        />
-                      ) : (
-                        <div className="setting-person-avatar setting-person-avatar-placeholder">
-                          {displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div>
-                        <p className="setting-person-name">{displayName}</p>
-                        {meta && <p className="setting-person-meta">{meta}</p>}
-                      </div>
-                    </div>
-                    <button onClick={() => unblock(user)}>Unblock</button>
-                  </div>
-                );
-              })
-            ) : (
-              <p>No blocked accounts.</p>
-            )}
-          </section>
-        )}
-
-        {section === 'liked' && (
-          <section className="settings-posts">
-            <h2>Posts you liked</h2>
-            {items.length ? (
-              <div className="settings-post-grid">
-                {items.map((post) => (
-                  <button
-                    className="settings-post-tile"
-                    key={post._id}
-                    onClick={() => setSelectedPost(post)}
-                    aria-label={`Open post by ${post.authorName || 'Campus user'}`}
-                  >
-                    {post.images?.[0] ? (
-                      <img src={post.images[0]} alt="" />
-                    ) : (
-                      <span className="settings-tile-caption">
-                        {post.caption || post.poll?.question || 'Post'}
-                      </span>
-                    )}
-                    <span className="settings-tile-overlay">
-                      <b>♥</b>
-                      {post.images?.length > 1 && <b>▧</b>}
-                    </span>
-                  </button>
-                ))}
+              <div>
+                <p className="st-profile-name">{profile?.fullname || 'Campus Member'}</p>
+                <p className="st-profile-meta">
+                  {[profile?.email, profile?.role].filter(Boolean).join(' · ') || 'APSIT Account'}
+                </p>
               </div>
-            ) : (
-              <p className="no-posts-text">No liked posts yet.</p>
-            )}
-          </section>
-        )}
+            </div>
+            <SecondaryButton onClick={() => nav('/profile')}>View profile</SecondaryButton>
+          </Card>
 
-        {section === 'saved' && !activeCollection && (
-          <section className="settings-posts">
-            <div className="settings-saved-header">
-              <h2>Saved collections</h2>
+          {/* Privacy & Visibility */}
+          <SettingsSection title="Privacy & Visibility">
+            <Card className="st-card-list">
+              <div className="st-row">
+                <div className="st-row-left">
+                  <div>
+                    <p className="st-row-title">Private account</p>
+                    <p className="st-row-desc">
+                      Only approved APSIT followers can see your posts, liked items, and profile grid.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(profile?.isPrivate)}
+                  disabled={savingPrivacy}
+                  label="Private account"
+                  onChange={(nextVal) => setPrivacy(nextVal)}
+                />
+              </div>
+
+              <div className="st-row">
+                <div className="st-row-left">
+                  <div>
+                    <label htmlFor="default-post-visibility" className="st-row-title">
+                      Default post visibility
+                    </label>
+                    <p className="st-row-desc">
+                      Choose who can view new posts you publish on Swish.
+                    </p>
+                  </div>
+                </div>
+                <select
+                  id="default-post-visibility"
+                  className="st-select"
+                  disabled={savingPrivacy}
+                  value={profile?.isPrivate ? 'followers' : 'campus'}
+                  onChange={(e) => setPrivacy(e.target.value === 'followers')}
+                >
+                  <option value="campus">All APSIT Members</option>
+                  <option value="followers">Approved Followers Only</option>
+                </select>
+              </div>
+            </Card>
+          </SettingsSection>
+
+          {/* Activity & Collections */}
+          <SettingsSection title="Activity & Collections">
+            <Card className="st-card-list">
               <button
                 type="button"
-                className="settings-new-col-btn"
+                className="st-row st-row-btn"
+                onClick={() => openSection('liked')}
+              >
+                <div className="st-row-left">
+                  <span className="st-row-icon">
+                    <HeartIcon size={18} />
+                  </span>
+                  <div>
+                    <p className="st-row-title">Liked posts</p>
+                    <p className="st-row-desc">Review campus posts you have liked</p>
+                  </div>
+                </div>
+                <div className="st-row-right">
+                  {likedCount !== null && <span>{likedCount}</span>}
+                  <ChevronRightIcon size={16} />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="st-row st-row-btn"
+                onClick={() => openSection('saved')}
+              >
+                <div className="st-row-left">
+                  <span className="st-row-icon">
+                    <BookmarkIcon size={18} />
+                  </span>
+                  <div>
+                    <p className="st-row-title">Saved posts</p>
+                    <p className="st-row-desc">Notes, schedules, and club posts you bookmarked</p>
+                  </div>
+                </div>
+                <div className="st-row-right">
+                  <span>{savedSummary.allSaved?.postCount ?? 0}</span>
+                  <ChevronRightIcon size={16} />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="st-row st-row-btn"
+                onClick={() => openSection('archive')}
+              >
+                <div className="st-row-left">
+                  <span className="st-row-icon">
+                    <ArchiveIcon size={18} />
+                  </span>
+                  <div>
+                    <p className="st-row-title">Stories archive</p>
+                    <p className="st-row-desc">
+                      Only you can see your past stories, viewers, likes, and comments
+                    </p>
+                  </div>
+                </div>
+                <div className="st-row-right">
+                  <ChevronRightIcon size={16} />
+                </div>
+              </button>
+            </Card>
+          </SettingsSection>
+
+          {/* Blocked Accounts */}
+          <SettingsSection title="Blocked Accounts">
+            <Card className="st-card-list">
+              {blocked.length > 0 ? (
+                blocked.map((user) => {
+                  const displayName = user.fullname || user.fullName || 'Campus user';
+                  const meta = [user.role, user.department]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div className="st-row" key={user._id}>
+                      <div className="st-row-left">
+                        <UserAvatar src={user.profilePhoto} name={displayName} size="md" />
+                        <div>
+                          <p className="st-row-title">{displayName}</p>
+                          <p className="st-row-desc">
+                            {meta ? `${meta} · Hidden from your feed and comments` : 'Hidden from your feed and comments'}
+                          </p>
+                        </div>
+                      </div>
+                      <SecondaryButton onClick={() => unblock(user)}>Unblock</SecondaryButton>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="st-row">
+                  <p className="st-row-desc" style={{ margin: 0 }}>
+                    No blocked accounts.
+                  </p>
+                </div>
+              )}
+            </Card>
+          </SettingsSection>
+
+          {/* Session */}
+          <div className="st-session-row">
+            <div>
+              <p className="st-row-title">Session</p>
+              <p className="st-row-desc">Sign out of Swish on this browser.</p>
+            </div>
+            <button type="button" className="sw-btn-danger-soft" onClick={logout}>
+              <LogOutIcon size={16} />
+              <span>Log out</span>
+            </button>
+          </div>
+        </>
+      )}
+
+      {section === 'liked' && (
+        <section aria-label="Liked posts">
+          <div className="st-subview-bar">
+            <button type="button" className="st-back-btn" onClick={() => openSection('overview')}>
+              ‹ Back to Settings
+            </button>
+            <h2 className="sw-settings-section-title" style={{ margin: 0 }}>
+              Liked posts
+            </h2>
+          </div>
+
+          {items.length ? (
+            <div className="st-grid-three">
+              {items.map((post) => (
+                <button
+                  className="st-post-tile"
+                  key={post._id}
+                  onClick={() => setSelectedPost(post)}
+                  aria-label={`Open post by ${post.authorName || 'Campus user'}`}
+                >
+                  {post.images?.[0] ? (
+                    <img src={post.images[0]} alt="" />
+                  ) : (
+                    <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
+                      {post.caption || post.poll?.question || 'Post'}
+                    </span>
+                  )}
+                  <span className="settings-tile-overlay">
+                    <b>♥</b>
+                    {post.images?.length > 1 && <b>▧</b>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="No liked posts yet"
+              description="Posts you heart across Campus Feed and Explore will appear here."
+            />
+          )}
+        </section>
+      )}
+
+      {section === 'saved' && !activeCollection && (
+        <section aria-label="Saved collections">
+          <div className="st-subview-bar">
+            <button type="button" className="st-back-btn" onClick={() => openSection('overview')}>
+              ‹ Back to Settings
+            </button>
+            <SecondaryButton
+              onClick={() => {
+                setError('');
+                setShowCreateCollection((prev) => !prev);
+              }}
+            >
+              {showCreateCollection ? 'Close' : '+ New collection'}
+            </SecondaryButton>
+          </div>
+
+          {showCreateCollection && (
+            <form
+              className="settings-new-col-form"
+              style={{ marginBottom: 16 }}
+              onSubmit={handleCreateCollection}
+            >
+              <input
+                type="text"
+                placeholder="Collection name"
+                value={newCollectionName}
+                onChange={(e) => setNewCollectionName(e.target.value)}
+                maxLength={50}
+                autoFocus
+              />
+              <button
+                type="button"
+                className="settings-cancel-btn"
                 onClick={() => {
-                  setError('');
-                  setShowCreateCollection((prev) => !prev);
+                  setShowCreateCollection(false);
+                  setNewCollectionName('');
                 }}
               >
-                {showCreateCollection ? 'Close' : '+ New collection'}
+                Cancel
               </button>
-            </div>
+              <button type="submit" disabled={creatingCollection || !newCollectionName.trim()}>
+                {creatingCollection ? 'Creating…' : 'Create'}
+              </button>
+            </form>
+          )}
 
-            {showCreateCollection && (
-              <form className="settings-new-col-form" onSubmit={handleCreateCollection}>
-                <input
-                  type="text"
-                  placeholder="Collection name"
-                  value={newCollectionName}
-                  onChange={(e) => setNewCollectionName(e.target.value)}
-                  maxLength={50}
-                  autoFocus
-                />
+          {collectionsLoading && !savedSummary.allSaved ? (
+            <LoadingState message="Loading saved collections…" />
+          ) : (
+            <div className="st-collections-grid">
+              <button
+                type="button"
+                className="settings-collection-card"
+                onClick={() => {
+                  setItems([]);
+                  setError('');
+                  setActiveCollection(allSavedCard);
+                }}
+              >
+                <div className="settings-collection-cover">
+                  <CollectionCover collection={allSavedCard} />
+                </div>
+                <div className="settings-collection-info">
+                  <p className="settings-collection-name">{allSavedCard.name}</p>
+                  <p className="settings-collection-count">
+                    {allSavedCard.postCount} {allSavedCard.postCount === 1 ? 'post' : 'posts'}
+                  </p>
+                </div>
+              </button>
+
+              {savedSummary.collections.map((col) => (
                 <button
                   type="button"
-                  className="settings-cancel-btn"
-                  onClick={() => {
-                    setShowCreateCollection(false);
-                    setNewCollectionName('');
-                  }}
-                >
-                  Cancel
-                </button>
-                <button type="submit" disabled={creatingCollection || !newCollectionName.trim()}>
-                  {creatingCollection ? 'Creating…' : 'Create'}
-                </button>
-              </form>
-            )}
-
-            {collectionsLoading && !savedSummary.allSaved ? (
-              <p className="no-posts-text">Loading saved collections…</p>
-            ) : (
-              <div className="settings-collections-grid">
-                <button
-                  type="button"
+                  key={col._id}
                   className="settings-collection-card"
                   onClick={() => {
                     setItems([]);
                     setError('');
-                    setActiveCollection(allSavedCard);
+                    setActiveCollection(col);
                   }}
                 >
                   <div className="settings-collection-cover">
-                    <CollectionCover collection={allSavedCard} />
+                    <CollectionCover collection={col} />
                   </div>
                   <div className="settings-collection-info">
-                    <p className="settings-collection-name">{allSavedCard.name}</p>
+                    <p className="settings-collection-name">{col.name}</p>
                     <p className="settings-collection-count">
-                      {allSavedCard.postCount}{' '}
-                      {allSavedCard.postCount === 1 ? 'post' : 'posts'}
+                      {col.postCount} {col.postCount === 1 ? 'post' : 'posts'}
                     </p>
                   </div>
                 </button>
-
-                {savedSummary.collections.map((col) => (
-                  <button
-                    type="button"
-                    key={col._id}
-                    className="settings-collection-card"
-                    onClick={() => {
-                      setItems([]);
-                      setError('');
-                      setActiveCollection(col);
-                    }}
-                  >
-                    <div className="settings-collection-cover">
-                      <CollectionCover collection={col} />
-                    </div>
-                    <div className="settings-collection-info">
-                      <p className="settings-collection-name">{col.name}</p>
-                      <p className="settings-collection-count">
-                        {col.postCount} {col.postCount === 1 ? 'post' : 'posts'}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {section === 'saved' && activeCollection && (
-          <section className="settings-posts">
-            <div className="settings-collection-bar">
-              <button
-                type="button"
-                className="settings-col-back"
-                onClick={() => {
-                  setActiveCollection(null);
-                  setEditingCollection(false);
-                  setItems([]);
-                  fetchSavedCollections();
-                }}
-              >
-                ‹ All collections
-              </button>
-              {activeCollection._id !== 'all' && (
-                <div className="settings-col-actions">
-                  <button
-                    type="button"
-                    className="settings-col-action-btn"
-                    disabled={collectionBusy}
-                    onClick={() => {
-                      setRenameDraft(activeCollection.name);
-                      setEditingCollection((prev) => !prev);
-                    }}
-                  >
-                    Rename
-                  </button>
-                  <button
-                    type="button"
-                    className="settings-col-action-danger"
-                    disabled={collectionBusy}
-                    onClick={handleDeleteCollection}
-                  >
-                    Delete
-                  </button>
-                </div>
-              )}
+              ))}
             </div>
+          )}
+        </section>
+      )}
 
-            {editingCollection ? (
-              <form className="settings-new-col-form" onSubmit={handleRenameCollection}>
-                <input
-                  type="text"
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  maxLength={50}
-                  autoFocus
-                />
+      {section === 'saved' && activeCollection && (
+        <section aria-label={activeCollection.name}>
+          <div className="st-subview-bar">
+            <button
+              type="button"
+              className="st-back-btn"
+              onClick={() => {
+                setActiveCollection(null);
+                setEditingCollection(false);
+                setItems([]);
+                fetchSavedCollections();
+              }}
+            >
+              ‹ All collections
+            </button>
+            {activeCollection._id !== 'all' && (
+              <div className="settings-col-actions">
                 <button
                   type="button"
-                  className="settings-cancel-btn"
-                  onClick={() => setEditingCollection(false)}
+                  className="settings-col-action-btn"
+                  disabled={collectionBusy}
+                  onClick={() => {
+                    setRenameDraft(activeCollection.name);
+                    setEditingCollection((prev) => !prev);
+                  }}
                 >
-                  Cancel
+                  Rename
                 </button>
-                <button type="submit" disabled={collectionBusy || !renameDraft.trim()}>
-                  Save
+                <button
+                  type="button"
+                  className="settings-col-action-danger"
+                  disabled={collectionBusy}
+                  onClick={handleDeleteCollection}
+                >
+                  Delete
                 </button>
-              </form>
-            ) : (
-              <h2>{activeCollection.name}</h2>
+              </div>
             )}
+          </div>
 
-            {items.length ? (
-              <div className="settings-post-grid">
-                {items.map((post) => (
-                  <button
-                    className="settings-post-tile"
-                    key={post._id}
-                    onClick={() => setSelectedPost(post)}
-                    aria-label={`Open post by ${post.authorName || 'Campus user'}`}
-                  >
-                    {post.images?.[0] ? (
-                      <img src={post.images[0]} alt="" />
-                    ) : (
-                      <span className="settings-tile-caption">
-                        {post.caption || post.poll?.question || 'Post'}
-                      </span>
-                    )}
-                    <span className="settings-tile-overlay">
-                      <b>▣</b>
-                      {post.images?.length > 1 && <b>▧</b>}
+          {editingCollection ? (
+            <form
+              className="settings-new-col-form"
+              style={{ marginBottom: 16 }}
+              onSubmit={handleRenameCollection}
+            >
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                maxLength={50}
+                autoFocus
+              />
+              <button
+                type="button"
+                className="settings-cancel-btn"
+                onClick={() => setEditingCollection(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={collectionBusy || !renameDraft.trim()}>
+                Save
+              </button>
+            </form>
+          ) : (
+            <h2 className="sw-settings-section-title">{activeCollection.name}</h2>
+          )}
+
+          {items.length ? (
+            <div className="st-grid-three">
+              {items.map((post) => (
+                <button
+                  className="st-post-tile"
+                  key={post._id}
+                  onClick={() => setSelectedPost(post)}
+                  aria-label={`Open post by ${post.authorName || 'Campus user'}`}
+                >
+                  {post.images?.[0] ? (
+                    <img src={post.images[0]} alt="" />
+                  ) : (
+                    <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
+                      {post.caption || post.poll?.question || 'Post'}
                     </span>
-                  </button>
+                  )}
+                  <span className="settings-tile-overlay">
+                    <b>▣</b>
+                    {post.images?.length > 1 && <b>▧</b>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title={
+                activeCollection._id === 'all'
+                  ? 'No saved posts yet'
+                  : 'No posts in this collection yet'
+              }
+              description="Bookmark posts from the campus feed to organize them here."
+            />
+          )}
+        </section>
+      )}
+
+      {selectedPost && (
+        <div
+          className="settings-post-modal"
+          role="presentation"
+          onClick={() => setSelectedPost(null)}
+        >
+          <div
+            className="settings-post-modal-content"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Post"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="settings-post-modal-close"
+              onClick={() => setSelectedPost(null)}
+              aria-label="Close post"
+            >
+              ×
+            </button>
+            <FullPost
+              post={selectedPost}
+              liked={section === 'liked'}
+              canSave={section === 'saved'}
+              isSaved={true}
+              onSaveChange={(_id, nowSaved) => {
+                if (!nowSaved) setSelectedPost(null);
+              }}
+              onCollectionsChange={handleModalCollectionsChange}
+              onError={(err) => setError(getErrorMessage(err, 'Could not update saved post'))}
+            />
+          </div>
+        </div>
+      )}
+
+      {section === 'archive' && (
+        <section aria-label="Stories Archive">
+          <div className="st-subview-bar">
+            <button type="button" className="st-back-btn" onClick={() => openSection('overview')}>
+              ‹ Back to Settings
+            </button>
+            <h2 className="sw-settings-section-title" style={{ margin: 0 }}>
+              Stories Archive
+            </h2>
+          </div>
+
+          <p className="st-row-desc" style={{ marginBottom: 16 }}>
+            Only you can see your past stories, viewers, likes, and comments.
+          </p>
+
+          {archiveLoading ? (
+            <LoadingState message="Loading archived stories…" />
+          ) : archiveStories.length ? (
+            <>
+              <div className="stories-archive-grid">
+                {archiveStories.map((story, idx) => (
+                  <StoryArchiveTile
+                    key={story._id}
+                    story={story}
+                    onOpen={() => setArchiveViewerIndex(idx)}
+                  />
                 ))}
               </div>
-            ) : (
-              <p className="no-posts-text">
-                {activeCollection._id === 'all'
-                  ? 'No saved posts yet.'
-                  : 'No posts in this collection yet.'}
-              </p>
-            )}
-          </section>
-        )}
+              {archiveHasMore && (
+                <button
+                  type="button"
+                  className="load-more-posts"
+                  disabled={archiveLoadingMore}
+                  onClick={handleLoadMoreArchive}
+                >
+                  {archiveLoadingMore ? 'Loading...' : 'Load more archived stories'}
+                </button>
+              )}
+            </>
+          ) : (
+            <EmptyState
+              title="No stories in your archive yet"
+              description="Stories you share on Campus Feed are archived here automatically."
+            />
+          )}
+        </section>
+      )}
 
-        {selectedPost && (
-          <div
-            className="settings-post-modal"
-            role="presentation"
-            onClick={() => setSelectedPost(null)}
-          >
-            <div
-              className="settings-post-modal-content"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Post"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                className="settings-post-modal-close"
-                onClick={() => setSelectedPost(null)}
-                aria-label="Close post"
-              >
-                ×
-              </button>
-              <FullPost
-                post={selectedPost}
-                liked={section === 'liked'}
-                canSave={section === 'saved'}
-                isSaved={true}
-                onSaveChange={(_id, nowSaved) => {
-                  if (!nowSaved) setSelectedPost(null);
-                }}
-                onCollectionsChange={handleModalCollectionsChange}
-                onError={(err) => setError(getErrorMessage(err, 'Could not update saved post'))}
-              />
-            </div>
-          </div>
-        )}
-        {section === 'archive' && (
-          <section className="settings-posts" aria-label="Stories Archive">
-            <h2>Stories Archive</h2>
-            <p style={{ margin: '0 4px', color: '#6B6478', fontSize: '13.5px' }}>
-              Only you can see your past stories, viewers, likes, and comments.
-            </p>
-            {archiveLoading ? (
-              <p className="no-posts-text">Loading archived stories...</p>
-            ) : archiveStories.length ? (
-              <>
-                <div className="stories-archive-grid">
-                  {archiveStories.map((story, idx) => (
-                    <StoryArchiveTile
-                      key={story._id}
-                      story={story}
-                      onOpen={() => setArchiveViewerIndex(idx)}
-                    />
-                  ))}
-                </div>
-                {archiveHasMore && (
-                  <button
-                    type="button"
-                    className="load-more-posts"
-                    disabled={archiveLoadingMore}
-                    onClick={handleLoadMoreArchive}
-                  >
-                    {archiveLoadingMore ? 'Loading...' : 'Load more archived stories'}
-                  </button>
-                )}
-              </>
-            ) : (
-              <p className="no-posts-text">No stories in your archive yet.</p>
-            )}
-          </section>
-        )}
-
-        {archiveViewerIndex !== null && archiveStories.length > 0 && profile && (
-          <StoryViewerModal
-            groups={[
-              {
-                user: {
-                  _id: profile._id,
-                  fullname: profile.fullname || 'Your story',
-                  profilePhoto: profile.profilePhoto || '',
-                  role: profile.role || 'Student',
-                },
-                isOwn: true,
-                hasUnseen: false,
-                stories: archiveStories,
+      {archiveViewerIndex !== null && archiveStories.length > 0 && profile && (
+        <StoryViewerModal
+          groups={[
+            {
+              user: {
+                _id: profile._id,
+                fullname: profile.fullname || 'Your story',
+                profilePhoto: profile.profilePhoto || '',
+                role: profile.role || 'Student',
               },
-            ]}
-            initialGroupIndex={0}
-            initialStoryIndex={archiveViewerIndex}
-            currentUserId={profile._id}
-            currentUserRole={profile.role}
-            archiveMode={true}
-            onClose={() => {
-              setArchiveViewerIndex(null);
-              if (new URLSearchParams(location.search).get('storyId')) {
-                nav('/settings?section=archive', { replace: true });
+              isOwn: true,
+              hasUnseen: false,
+              stories: archiveStories,
+            },
+          ]}
+          initialGroupIndex={0}
+          initialStoryIndex={archiveViewerIndex}
+          currentUserId={profile._id}
+          currentUserRole={profile.role}
+          archiveMode={true}
+          onClose={() => {
+            setArchiveViewerIndex(null);
+            if (new URLSearchParams(location.search).get('storyId')) {
+              nav('/settings?section=archive', { replace: true });
+            }
+          }}
+          onStoryDeleted={(_ownerId, deletedId) => {
+            setArchiveStories((prev) => {
+              const next = prev.filter((s) => String(s._id) !== String(deletedId));
+              if (!next.length) {
+                setArchiveViewerIndex(null);
+              } else {
+                setArchiveViewerIndex((idx) =>
+                  idx === null ? null : Math.min(idx, next.length - 1)
+                );
               }
-            }}
-            onStoryDeleted={(_ownerId, deletedId) => {
-              setArchiveStories((prev) => {
-                const next = prev.filter((s) => String(s._id) !== String(deletedId));
-                if (!next.length) {
-                  setArchiveViewerIndex(null);
-                } else {
-                  setArchiveViewerIndex((idx) =>
-                    idx === null ? null : Math.min(idx, next.length - 1)
-                  );
-                }
-                return next;
-              });
-            }}
-          />
-        )}
-
-        <button className="settings-logout" onClick={logout}>
-          Log out
-        </button>
-      </main>
-      <BottomNav />
-    </div>
+              return next;
+            });
+          }}
+        />
+      )}
+    </AppLayout>
   );
 }

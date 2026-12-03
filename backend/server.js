@@ -498,36 +498,86 @@ function campusGroupMember(group, userId) {
   return group?.members?.find((member) => String(member.userId) === String(userId));
 }
 
-async function campusGroupView(group) {
-  return (await campusGroupViews([group]))[0];
+async function campusGroupView(group, options = {}) {
+  return (await campusGroupViews([group], options))[0];
 }
 
-async function campusGroupViews(groups) {
+async function campusGroupViews(groups, { includeMemberPhotos = true, includeLastMessage = false } = {}) {
   const memberIds = [...new Set(groups.flatMap((group) => (group.members || []).map((member) => String(member.userId))).filter(ObjectId.isValid))].map((id) => new ObjectId(id));
-  const people = await getUserCollec().find({ _id: { $in: memberIds } }, {
-    projection: { fullname: 1, profilePhoto: 1, role: 1, department: 1, year: 1 },
-  }).toArray();
+  const userProjection = includeMemberPhotos
+    ? { fullname: 1, profilePhoto: 1, role: 1, department: 1, year: 1 }
+    : { fullname: 1, role: 1, department: 1, year: 1 };
+  const people = memberIds.length
+    ? await getUserCollec().find({ _id: { $in: memberIds } }, { projection: userProjection }).toArray()
+    : [];
   const peopleById = new Map(people.map((person) => [person._id.toString(), person]));
-  return groups.map((group) => ({
-    _id: group._id.toString(),
-    name: group.name,
-    createdBy: group.createdBy,
-    createdAt: group.createdAt,
-    updatedAt: group.updatedAt,
-    members: (group.members || []).map((member) => {
-      const person = peopleById.get(String(member.userId));
-      return person ? {
-        userId: person._id.toString(),
-        fullname: person.fullname || "Campus user",
-        profilePhoto: person.profilePhoto || "",
-        role: person.role || "Student",
-        department: person.department || "",
-        year: person.year || "",
-        groupRole: member.groupRole,
-        joinedAt: member.joinedAt,
-      } : null;
-    }).filter(Boolean),
-  }));
+
+  let lastMessageByGroupId = new Map();
+  if (includeLastMessage && groups.length > 0) {
+    const messageCollec = getCampusGroupMessageCollec();
+    const previews = await Promise.all(
+      groups.map(async (group) => {
+        const gid = group._id.toString();
+        const rows = await messageCollec
+          .aggregate([
+            { $match: { groupId: gid, unsent: { $ne: true } } },
+            { $sort: { createdAt: -1 } },
+            { $limit: 1 },
+            {
+              $project: {
+                _id: 0,
+                senderName: 1,
+                text: 1,
+                hasImage: { $cond: [{ $and: [{ $ne: ["$image", null] }, { $ne: ["$image", ""] }] }, true, false] },
+                createdAt: 1,
+              },
+            },
+          ])
+          .toArray();
+        const latest = rows[0];
+        return [
+          gid,
+          latest
+            ? {
+                senderName: latest.senderName || "Member",
+                text: typeof latest.text === "string" ? latest.text.slice(0, 140) : "",
+                hasImage: Boolean(latest.hasImage),
+                createdAt: latest.createdAt,
+              }
+            : null,
+        ];
+      })
+    );
+    lastMessageByGroupId = new Map(previews);
+  }
+
+  return groups.map((group) => {
+    const id = group._id.toString();
+    const view = {
+      _id: id,
+      name: group.name,
+      createdBy: group.createdBy,
+      createdAt: group.createdAt,
+      updatedAt: group.updatedAt,
+      members: (group.members || []).map((member) => {
+        const person = peopleById.get(String(member.userId));
+        return person ? {
+          userId: person._id.toString(),
+          fullname: person.fullname || "Campus user",
+          profilePhoto: includeMemberPhotos ? (person.profilePhoto || "") : "",
+          role: person.role || "Student",
+          department: person.department || "",
+          year: person.year || "",
+          groupRole: member.groupRole,
+          joinedAt: member.joinedAt,
+        } : null;
+      }).filter(Boolean),
+    };
+    if (includeLastMessage) {
+      view.lastMessage = lastMessageByGroupId.get(id) || null;
+    }
+    return view;
+  });
 }
 
 async function emitCampusGroupChanged(groupId) {
@@ -553,13 +603,30 @@ async function evictCampusGroupMember(groupId, userId) {
 
 app.get("/campus-groups", auth, async (req, res) => {
   try {
+    const summary = req.query.summary === "1";
     const groups = await getCampusGroupCollec()
       .find({ "members.userId": req.user.id })
       .sort({ updatedAt: -1, createdAt: -1 })
       .limit(100)
       .toArray();
-    res.send(await campusGroupViews(groups));
+    res.send(await campusGroupViews(groups, {
+      includeMemberPhotos: !summary,
+      includeLastMessage: summary,
+    }));
   } catch (err) { res.status(500).send("Could not load your groups."); }
+});
+
+app.get("/campus-groups/:groupId", auth, async (req, res) => {
+  try {
+    const { groupId } = req.params;
+    if (!ObjectId.isValid(groupId)) return res.status(400).send("Invalid group.");
+    const group = await getCampusGroupCollec().findOne({
+      _id: new ObjectId(groupId),
+      "members.userId": req.user.id,
+    });
+    if (!group) return res.status(403).send("Only group members can view this group.");
+    res.send(await campusGroupView(group));
+  } catch (err) { res.status(500).send("Could not load group details."); }
 });
 
 app.get("/campus-groups/people", auth, async (req, res) => {
@@ -654,9 +721,61 @@ app.get("/campus-groups/:groupId/messages", auth, async (req, res) => {
     const groupId = req.params.groupId;
     const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": req.user.id }, { projection: { _id: 1 } });
     if (!group) return res.status(403).send("Only group members can view this chat.");
-    const messages = await getCampusGroupMessageCollec().find({ groupId }).sort({ createdAt: -1 }).limit(60).toArray();
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    const msgLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 60;
+    const messageCollec = getCampusGroupMessageCollec();
+    if (req.query.includeMedia === "0") {
+      const messages = await messageCollec
+        .aggregate([
+          { $match: { groupId } },
+          { $sort: { createdAt: -1 } },
+          { $limit: msgLimit },
+          {
+            $addFields: {
+              hasImage: {
+                $cond: [
+                  { $and: [{ $ne: ["$image", null] }, { $ne: ["$image", ""] }, { $ne: ["$unsent", true] }] },
+                  true,
+                  false,
+                ],
+              },
+            },
+          },
+          { $project: { image: 0, senderPhoto: 0 } },
+        ])
+        .toArray();
+      return res.send(messages.reverse().map((message) => ({ ...message, _id: message._id.toString() })));
+    }
+    const messages = await messageCollec
+      .find({ groupId }, { projection: { senderPhoto: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(msgLimit)
+      .toArray();
     res.send(messages.reverse().map((message) => ({ ...message, _id: message._id.toString() })));
   } catch (err) { res.status(500).send("Could not load group messages."); }
+});
+
+app.get("/campus-groups/:groupId/media", auth, async (req, res) => {
+  try {
+    const { groupId } = req.params;
+    if (!ObjectId.isValid(groupId)) return res.status(400).send("Invalid group.");
+    const group = await getCampusGroupCollec().findOne({ _id: new ObjectId(groupId), "members.userId": req.user.id }, { projection: { _id: 1 } });
+    if (!group) return res.status(403).send("Only group members can view this chat.");
+    const rawIds = typeof req.query.ids === "string" ? req.query.ids.split(",") : [];
+    const validIds = [...new Set(rawIds.map((id) => id.trim()).filter(ObjectId.isValid))].slice(0, 60).map((id) => new ObjectId(id));
+    if (!validIds.length) return res.send({ imagesById: {} });
+    const rows = await getCampusGroupMessageCollec()
+      .find(
+        { _id: { $in: validIds }, groupId, unsent: { $ne: true } },
+        { projection: { _id: 1, image: 1 } }
+      )
+      .toArray();
+    const imagesById = {};
+    for (const row of rows) {
+      if (row.image) imagesById[row._id.toString()] = row.image;
+    }
+    res.send({ imagesById });
+  } catch (err) { res.status(500).send("Could not load group media."); }
 });
 
 app.post("/campus-groups/:groupId/members", auth, async (req, res) => {
@@ -752,8 +871,8 @@ function requireAdmin(req, res, next) {
 }
 
 function requireFacultyOrAdmin(req, res, next) {
-  if (req.user.role !== "Admin" && req.user.role !== "Faculty") {
-    return res.status(403).send("Faculty or Admin access only");
+  if (req.user.role !== "Admin") {
+    return res.status(403).send("Admin access only");
   }
   next();
 }
@@ -2207,8 +2326,8 @@ app.put("/api/events/:id", auth, async (req, res) => {
 
 app.patch("/api/events/:id/flag", auth, async (req, res) => {
   try {
-    if (req.user.role !== "Faculty") {
-      return res.status(403).send("Only faculty can flag events.");
+    if (req.user.role !== "Admin") {
+      return res.status(403).send("Admin access only.");
     }
     if (!ObjectId.isValid(req.params.id)) {
       return res.status(400).send("Invalid event ID");
@@ -3816,7 +3935,7 @@ app.get("/campus-chat/history", auth, async (req, res) => {
       filter.senderId = { $nin: [...blockedObjectIds, ...blockedSet] };
     }
     const messages = await campusChatCollec
-      .find(filter)
+      .find(filter, { projection: { senderPhoto: 0 } })
       .sort({ createdAt: -1 })
       .limit(100)
       .toArray();
@@ -3889,7 +4008,7 @@ app.post("/users/:userId/report", auth, async (req, res) => {
     }
 
     const reportedRole = reportedUser.role || "Student";
-    const reviewAuthority = reportedRole === "Student" ? ["Faculty", "Admin"] : ["Admin"];
+    const reviewAuthority = ["Admin"];
     const createdAt = new Date();
 
     let insertResult;

@@ -1,22 +1,20 @@
 .profile-container {
-  min-height: 100vh;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 60px 20px;
-  background: #FDF6EC;
-  font-family: 'Manrope', sans-serif;
+  padding: 0;
+  background: transparent;
+  font-family: var(--sw-font-sans);
 }
 
 .profile-card {
-  background: #FFFFFF;
+  background: var(--sw-bg-card, #FFFFFF);
   width: 100%;
-  max-width: 460px;
-  border-radius: 20px;
-  padding: 40px 36px;
-  box-shadow: 0 20px 50px rgba(36, 30, 48, 0.1);
-  border-top: 5px solid transparent;
-  border-image: linear-gradient(90deg, #FF5C7A, #FFB347) 1;
+  max-width: 720px;
+  border-radius: var(--sw-radius-card, 12px);
+  padding: 28px;
+  border: 1px solid var(--sw-border, #E9E5DE);
+  box-shadow: var(--sw-shadow-xs);
   text-align: center;
 }
 
@@ -24,35 +22,34 @@
 .profile-avatar-wrap {
   display: flex;
   justify-content: center;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .profile-avatar {
-  width: 96px;
-  height: 96px;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid #FFB347;
+  border: 2px solid var(--sw-border-strong, #DAD4CA);
 }
 
 .profile-avatar-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #FF5C7A, #FFB347);
+  background: var(--sw-navy, #071A36);
   color: #fff;
-  font-family: 'Fraunces', serif;
+  font-family: var(--sw-font-serif);
   font-weight: 700;
-  font-size: 36px;
+  font-size: 34px;
 }
 
 .profile-card h2 {
-  font-family: 'Fraunces', serif;
-  font-style: italic;
+  font-family: var(--sw-font-serif);
   font-weight: 700;
-  font-size: 26px;
-  color: #241E30;
-  margin: 0 0 26px 0;
+  font-size: 24px;
+  color: var(--sw-navy, #071A36);
+  margin: 0 0 22px 0;
   text-align: center;
 }
 
@@ -90,28 +87,10 @@
 .profile-stats {
   text-align: center;
   font-size: 13.5px;
-  color: #6B6478;
-  border-top: 1px solid #F0E6D8;
+  color: var(--sw-text-secondary);
+  border-top: 1px solid var(--sw-border);
   padding-top: 18px;
   margin: 0 0 4px 0;
-}
-
-.profile-card button {
-  margin-top: 20px;
-  padding: 12px 28px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
-  color: #241E30;
-  font-weight: 700;
-  font-size: 14.5px;
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.profile-card button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(255, 92, 122, 0.35);
 }
 
 /* ---------- Modal ---------- */
@@ -229,20 +208,19 @@
 
 .modal-actions button[type="submit"] {
   flex: 1;
-  padding: 12px;
+  padding: 11px 16px;
   border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
-  color: #241E30;
-  font-weight: 700;
+  border-radius: var(--sw-radius-btn, 9px);
+  background: var(--sw-navy, #071A36);
+  color: #FFFFFF;
+  font-weight: 600;
   font-size: 14px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .modal-actions button[type="submit"]:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 20px rgba(255, 92, 122, 0.35);
+  background: var(--sw-navy-hover, #0E274D);
 }
 
 .modal-actions button[type="button"] {
@@ -433,33 +411,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #FDF6EC;
-  border: 1.5px solid #F0E6D8;
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-top: 22px;
+  background: var(--sw-bg-main, #FAF8F3);
+  border: 1px solid var(--sw-border, #E9E5DE);
+  border-radius: var(--sw-radius-md, 10px);
+  padding: 12px 16px;
+  margin-top: 12px;
   cursor: pointer;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--sw-font-sans);
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .my-posts-link:hover {
-  background: #FFF3EC;
-  border-color: #FFD6C4;
+  background: var(--sw-bg-subtle, #F3EFE8);
+  border-color: var(--sw-border-strong, #DAD4CA);
 }
 
 .my-posts-link-left {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 700;
-  font-size: 14.5px;
-  color: #241E30;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--sw-text-primary);
 }
 
 .my-posts-icon {
   font-size: 15px;
-  color: #FF5C7A;
+  color: var(--sw-navy);
 }
 
 .my-posts-link-right {
@@ -586,20 +564,19 @@
 
 .btn-profile-primary {
   width: 100%;
-  padding: 12px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
-  color: #241E30;
-  font-weight: 700;
-  font-size: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--sw-navy, #071A36);
+  border-radius: var(--sw-radius-btn, 9px);
+  background: var(--sw-navy, #071A36);
+  color: #FFFFFF;
+  font-weight: 600;
+  font-size: 13.5px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .btn-profile-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(255, 92, 122, 0.3);
+  background: var(--sw-navy-hover, #0E274D);
 }
 
 .other-user-actions {
@@ -610,20 +587,19 @@
 
 .btn-profile-follow {
   flex: 1;
-  padding: 12px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
-  color: #241E30;
-  font-weight: 700;
-  font-size: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--sw-navy, #071A36);
+  border-radius: var(--sw-radius-btn, 9px);
+  background: var(--sw-navy, #071A36);
+  color: #FFFFFF;
+  font-weight: 600;
+  font-size: 13.5px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .btn-profile-follow:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(255, 92, 122, 0.35);
+  background: var(--sw-navy-hover, #0E274D);
 }
 
 .btn-profile-requested {
@@ -669,20 +645,19 @@
 
 .btn-profile-follow-back {
   flex: 1;
-  padding: 12px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #8A4FFF, #FF5C7A);
+  padding: 11px 16px;
+  border: 1px solid var(--sw-navy, #071A36);
+  border-radius: var(--sw-radius-btn, 9px);
+  background: var(--sw-navy, #071A36);
   color: #FFFFFF;
-  font-weight: 700;
-  font-size: 14px;
+  font-weight: 600;
+  font-size: 13.5px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .btn-profile-follow-back:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(138, 79, 255, 0.35);
+  background: var(--sw-navy-hover, #0E274D);
 }
 
 

@@ -1,11 +1,13 @@
 import { API_BASE_URL } from '../config/api';
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import './AdminDashboard.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { LogOutIcon } from '../components/ui/Icons';
 
 function AdminDashboard() {
+  const nav = useNavigate();
   let [students, setStudents] = useState([]);
   let [faculty, setFaculty] = useState([]);
   let [studentDept, setStudentDept] = useState("");
@@ -44,6 +46,21 @@ function AdminDashboard() {
       .then((res) => setFaculty(res.data))
       .catch((err) => showToast(getErrorMessage(err), "error"));
   };
+
+  useEffect(() => {
+    let active = true;
+    axios.get(`${API_BASE_URL}/profile`, { withCredentials: true })
+      .then((res) => {
+        if (!active) return;
+        if (res.data?.role !== "Admin") {
+          nav("/home", { replace: true });
+        }
+      })
+      .catch(() => {
+        if (active) nav("/login", { replace: true });
+      });
+    return () => { active = false; };
+  }, [nav]);
 
   useEffect(() => { fetchStudents(); }, [studentDept, studentStatus]);
   useEffect(() => { fetchFaculty(); }, [facultyDept, facultyStatus]);
@@ -175,38 +192,108 @@ function AdminDashboard() {
       .finally(() => setSendingWarning(false));
   };
 
+  let handleLogout = async () => {
+    if (!window.confirm("Sign out of Swish on this browser?")) return;
+    try {
+      await axios.post(`${API_BASE_URL}/logout`, {}, { withCredentials: true });
+      nav("/login", { replace: true });
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+    }
+  };
+
+  const pendingFacultyCount = faculty.filter((f) => f.accountStatus === "pending").length;
+
   return (
-    <div className="admin-dashboard" onClick={() => setOpenMenuId(null)}>
-      <h1>Admin Dashboard</h1>
-      <Link to="/admin-posts" className="manage-posts-btn">
-        Manage Posts &amp; Events
-      </Link>
-
-      {toast.message && (
-        <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : "admin-toast-success"}`}>
-          {toast.message}
+    <div className="admin-dashboard-shell" onClick={() => setOpenMenuId(null)}>
+      <div className="admin-dashboard">
+        <div className="admin-topbar">
+          <div className="admin-brand">
+            <span className="admin-brand-logo">Swish</span>
+            <span className="admin-brand-pill">APSIT</span>
+            <span className="admin-brand-sub">A.P. Shah Institute of Technology • Admin Console</span>
+          </div>
         </div>
-      )}
 
-      <section>
-        <h2>Students</h2>
-        <select value={studentDept} onChange={(e) => setStudentDept(e.target.value)}>
-          <option value="">All Departments</option>
-          <option value="Computer Science">Computer Science</option>
-          <option value="Information Technology">Information Technology</option>
-          <option value="Electrical Engineering">Electrical Engineering</option>
-          <option value="Mechanical Engineering">Mechanical Engineering</option>
-          <option value="AIDS">AIDS</option>
-          <option value="AIML">AIML</option>
-        </select>
+        <header className="admin-page-header">
+          <div className="admin-page-header-copy">
+            <h1>Admin Dashboard</h1>
+            <p className="admin-page-subtitle">
+              Manage APSIT student and faculty accounts, review approvals, and resolve user reports.
+            </p>
+          </div>
+          <div className="admin-header-actions">
+            <Link to="/admin-posts" className="manage-posts-btn">
+              Manage Posts &amp; Events
+            </Link>
+            <button type="button" className="admin-logout-btn" onClick={handleLogout}>
+              <LogOutIcon size={16} />
+              <span>Log out</span>
+            </button>
+          </div>
+        </header>
 
-        <select value={studentStatus} onChange={(e) => setStudentStatus(e.target.value)}>
-          <option value="">All Statuses</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-        </select>
+        <div className="admin-stats-grid" aria-label="Account summary">
+          <div className="admin-stat-card">
+            <div>
+              <span className="admin-stat-label">Students</span>
+              <span className="admin-stat-value">{students.length}</span>
+            </div>
+            <span className="admin-stat-badge">Directory</span>
+          </div>
+          <div className="admin-stat-card">
+            <div>
+              <span className="admin-stat-label">Faculty</span>
+              <span className="admin-stat-value">{faculty.length}</span>
+            </div>
+            <span className={`admin-stat-badge ${pendingFacultyCount > 0 ? "admin-stat-badge--alert" : ""}`}>
+              {pendingFacultyCount > 0 ? `${pendingFacultyCount} pending` : "All reviewed"}
+            </span>
+          </div>
+          <div className="admin-stat-card">
+            <div>
+              <span className="admin-stat-label">Open Reports</span>
+              <span className="admin-stat-value">{reports.length}</span>
+            </div>
+            <span className={`admin-stat-badge ${reports.length > 0 ? "admin-stat-badge--alert" : ""}`}>
+              {reports.length > 0 ? "Needs review" : "Clear"}
+            </span>
+          </div>
+        </div>
 
-        <table>
+        {toast.message && (
+          <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : "admin-toast-success"}`}>
+            {toast.message}
+          </div>
+        )}
+
+        <section>
+          <div className="admin-section-header">
+            <div className="admin-section-title-group">
+              <h2>Students</h2>
+              <span className="admin-section-count">{students.length}</span>
+            </div>
+            <div className="admin-filters">
+              <select value={studentDept} onChange={(e) => setStudentDept(e.target.value)}>
+                <option value="">All Departments</option>
+                <option value="Computer Science">Computer Science</option>
+                <option value="Information Technology">Information Technology</option>
+                <option value="Electrical Engineering">Electrical Engineering</option>
+                <option value="Mechanical Engineering">Mechanical Engineering</option>
+                <option value="AIDS">AIDS</option>
+                <option value="AIML">AIML</option>
+              </select>
+
+              <select value={studentStatus} onChange={(e) => setStudentStatus(e.target.value)}>
+                <option value="">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="admin-table-wrap">
+            <table>
           <thead>
             <tr>
               <th>Name</th><th>Email</th><th>College ID</th><th>Year</th><th>Status</th><th>Action</th><th></th>
@@ -261,30 +348,39 @@ function AdminDashboard() {
                 </tr>
               );
             })}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+          </div>
       </section>
 
       <section>
-        <h2>Faculty</h2>
-        <select value={facultyDept} onChange={(e) => setFacultyDept(e.target.value)}>
-          <option value="">All Departments</option>
-          <option value="Computer Science">Computer Science</option>
-          <option value="Information Technology">Information Technology</option>
-          <option value="Electrical Engineering">Electrical Engineering</option>
-          <option value="Mechanical Engineering">Mechanical Engineering</option>
-          <option value="AIDS">AIDS</option>
-          <option value="AIML">AIML</option>
-        </select>
+        <div className="admin-section-header">
+          <div className="admin-section-title-group">
+            <h2>Faculty</h2>
+            <span className="admin-section-count">{faculty.length}</span>
+          </div>
+          <div className="admin-filters">
+            <select value={facultyDept} onChange={(e) => setFacultyDept(e.target.value)}>
+              <option value="">All Departments</option>
+              <option value="Computer Science">Computer Science</option>
+              <option value="Information Technology">Information Technology</option>
+              <option value="Electrical Engineering">Electrical Engineering</option>
+              <option value="Mechanical Engineering">Mechanical Engineering</option>
+              <option value="AIDS">AIDS</option>
+              <option value="AIML">AIML</option>
+            </select>
 
-        <select value={facultyStatus} onChange={(e) => setFacultyStatus(e.target.value)}>
-          <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-        </select>
+            <select value={facultyStatus} onChange={(e) => setFacultyStatus(e.target.value)}>
+              <option value="">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
+          </div>
+        </div>
 
-        <table>
+        <div className="admin-table-wrap">
+          <table>
           <thead>
             <tr>
               <th>Name</th><th>Email</th><th>Department</th><th>Status</th><th>Action</th><th></th>
@@ -347,10 +443,16 @@ function AdminDashboard() {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section className="reports-section">
-        <h2>Reports</h2>
+        <div className="admin-section-header">
+          <div className="admin-section-title-group">
+            <h2>Reports</h2>
+            <span className="admin-section-count">{reports.length}</span>
+          </div>
+        </div>
         {reportsLoading && <p className="reports-state-msg">Loading reports...</p>}
         {!reportsLoading && reportsError && (
           <p className="reports-state-msg reports-error-msg" role="alert">
@@ -361,6 +463,7 @@ function AdminDashboard() {
           <p className="reports-state-msg">No open reports</p>
         )}
         {!reportsLoading && !reportsError && reports.length > 0 && (
+          <div className="admin-table-wrap">
           <table>
             <thead>
               <tr>
@@ -443,6 +546,7 @@ function AdminDashboard() {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -472,6 +576,7 @@ function AdminDashboard() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

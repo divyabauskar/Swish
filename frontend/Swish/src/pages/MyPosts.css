@@ -594,12 +594,12 @@
 
 .warning-modal .modal-actions button[type="submit"] {
   flex: 1;
-  padding: 12px;
+  padding: 11px 14px;
   border: none;
-  border-radius: 10px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
-  color: #241E30;
-  font-weight: 700;
+  border-radius: var(--sw-radius-btn, 9px);
+  background: var(--sw-navy, #071A36);
+  color: #FFFFFF;
+  font-weight: 600;
   font-size: 14px;
   cursor: pointer;
 }

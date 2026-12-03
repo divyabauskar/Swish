@@ -1,7 +1,9 @@
 import { API_BASE_URL } from '../config/api';
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import AppLayout from '../components/AppLayout';
+import { LoadingState, PageHeader } from '../components/ui/Primitives';
 import './Profile.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 
@@ -63,11 +65,8 @@ const ShowProfile = () => {
   };
 
   // Fetch current user and target profile
-  const fetchAllData = async () => {
+  const fetchAllData = useCallback(async () => {
     const fetchToken = ++fetchTokenRef.current;
-    setLoading(true);
-    setBlockedByMe(false);
-    setShowProfileMenu(false);
     try {
       const selfRequest = axios.get(`${API_BASE_URL}/profile`, { withCredentials: true });
       const targetRequest = userId
@@ -106,11 +105,53 @@ const ShowProfile = () => {
     } finally {
       if (fetchToken === fetchTokenRef.current) setLoading(false);
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
-    fetchAllData();
-    return () => { fetchTokenRef.current += 1; };
+    const token = ++fetchTokenRef.current;
+    const selfRequest = axios.get(`${API_BASE_URL}/profile`, { withCredentials: true });
+    const targetRequest = userId
+      ? axios.get(`${API_BASE_URL}/profile/${userId}`, { withCredentials: true })
+      : selfRequest;
+    const postsRequest = userId
+      ? axios.get(`${API_BASE_URL}/users/${userId}/posts`, { withCredentials: true }).catch((error) => ({ error }))
+      : axios.get(`${API_BASE_URL}/my/posts`, { withCredentials: true }).catch((error) => ({ error }));
+
+    Promise.all([selfRequest, targetRequest, postsRequest])
+      .then(([selfRes, targetRes, postsRes]) => {
+        if (token !== fetchTokenRef.current) return;
+        const selfData = selfRes.data;
+        setCurrentUser(selfData);
+        const selfId = selfData._id ? selfData._id.toString() : '';
+        const isSelf = !userId || userId === selfId;
+        const targetProfile = targetRes.data;
+        setProfile(targetProfile);
+        setFollowerCount(Number(targetProfile.followerCount ?? targetProfile.followers ?? 0));
+        setFollowingCount(Number(targetProfile.followingCount ?? targetProfile.following ?? 0));
+        setRelationshipStatus(targetProfile.relationshipStatus || (isSelf ? 'self' : 'none'));
+        setPostsPrivate(false);
+        setBlockedByMe(false);
+        setShowProfileMenu(false);
+        if (postsRes.error) {
+          setUserPosts([]);
+          if (postsRes.error.response?.status === 403) setPostsPrivate(true);
+        } else {
+          setUserPosts(postsRes.data || []);
+        }
+      })
+      .catch((err) => {
+        if (token !== fetchTokenRef.current) return;
+        console.error('Error fetching profile:', err);
+        showToast(getErrorMessage(err), 'error');
+        setProfile(null);
+      })
+      .finally(() => {
+        if (token === fetchTokenRef.current) setLoading(false);
+      });
+
+    return () => {
+      fetchTokenRef.current = token + 1;
+    };
   }, [userId]);
 
   const isOwnProfile =
@@ -246,7 +287,7 @@ const ShowProfile = () => {
     if (!profile || actionLoading) return;
     setActionLoading(true);
     try {
-      const res = await axios.post(
+      await axios.post(
         `${API_BASE_URL}/follow/back/${profile._id}`,
         {},
         { withCredentials: true }
@@ -374,48 +415,61 @@ const ShowProfile = () => {
 
   if (loading) {
     return (
-      <div className="profile-container">
-        <p className="profile-loading-text">Loading profile...</p>
-      </div>
+      <AppLayout profile={currentUser}>
+        <LoadingState message="Loading profile…" />
+      </AppLayout>
     );
   }
 
   if (blockedByMe) {
     return (
-      <div className="profile-container">
-        {toast.message && (
-          <div className={`profile-toast ${toast.type === 'error' ? 'profile-toast-error' : 'profile-toast-success'}`}>
-            {toast.message}
+      <AppLayout profile={currentUser}>
+        <div className="profile-container">
+          {toast.message && (
+            <div className={`profile-toast ${toast.type === 'error' ? 'profile-toast-error' : 'profile-toast-success'}`}>
+              {toast.message}
+            </div>
+          )}
+          <div className="profile-card">
+            <button type="button" className="profile-back-btn" onClick={() => nav(-1)}>
+              ‹ Back
+            </button>
+            <h2>User Blocked</h2>
+            <p className="profile-loading-text">
+              You blocked this user. You can no longer see or interact with each other&apos;s profiles or posts.
+            </p>
+            <button type="button" className="btn-profile-primary" onClick={() => nav('/settings')}>
+              Manage Blocked Accounts
+            </button>
           </div>
-        )}
-        <div className="profile-card">
-          <button type="button" className="profile-back-btn" onClick={() => nav(-1)}>
-            ‹ Back
-          </button>
-          <h2>User Blocked</h2>
-          <p className="profile-loading-text">
-            You blocked this user. You can no longer see or interact with each other&apos;s profiles or posts.
-          </p>
-          <button type="button" className="btn-profile-primary" onClick={() => nav('/settings')}>
-            Manage Blocked Accounts
-          </button>
         </div>
-      </div>
+      </AppLayout>
     );
   }
 
   if (!profile) {
     return (
-      <div className="profile-container">
-        <p className="profile-loading-text">User profile not found. Please check the URL or log in.</p>
-      </div>
+      <AppLayout profile={currentUser}>
+        <div className="profile-container">
+          <p className="profile-loading-text">User profile not found. Please check the URL or log in.</p>
+        </div>
+      </AppLayout>
     );
   }
 
   const displayName = profile.fullname || profile.fullName || 'Campus User';
 
   return (
-    <div className="profile-container" onClick={() => setShowProfileMenu(false)}>
+    <AppLayout profile={currentUser} onRootClick={() => setShowProfileMenu(false)}>
+      <PageHeader
+        title={isOwnProfile ? 'Profile' : displayName}
+        subtitle={
+          [profile.role, profile.department, profile.year ? `Year ${profile.year}` : '']
+            .filter(Boolean)
+            .join(' · ') || 'APSIT Campus Profile'
+        }
+      />
+      <div className="profile-container">
       {toast.message && (
         <div className={`profile-toast ${toast.type === 'error' ? 'profile-toast-error' : 'profile-toast-success'}`}>
           {toast.message}
@@ -914,7 +968,8 @@ const ShowProfile = () => {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </AppLayout>
   );
 };
 

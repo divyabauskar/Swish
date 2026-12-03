@@ -1,0 +1,108 @@
+/* ---------- Events / Event Polls Page ---------- */
+
+.ev-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ev-polls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ev-upcoming-section {
+  margin-top: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--sw-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ev-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ev-section-title {
+  margin: 0;
+  font-family: var(--sw-font-serif);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--sw-navy);
+}
+
+.ev-upcoming-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .ev-upcoming-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ev-upcoming-card {
+  background: var(--sw-bg-card);
+  border: 1px solid var(--sw-border);
+  border-radius: var(--sw-radius-card);
+  padding: 16px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ev-upcoming-card:hover {
+  border-color: var(--sw-border-strong);
+  box-shadow: var(--sw-shadow-sm);
+}
+
+.ev-upcoming-date {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sw-accent-red);
+}
+
+.ev-upcoming-title {
+  margin: 6px 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sw-navy);
+}
+
+.ev-upcoming-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--sw-text-secondary);
+}
+
+.ev-calendar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--sw-border-strong);
+  border-radius: var(--sw-radius-pill);
+  background: var(--sw-bg-card);
+  color: var(--sw-navy);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ev-calendar-btn:hover {
+  background: var(--sw-bg-subtle);
+}

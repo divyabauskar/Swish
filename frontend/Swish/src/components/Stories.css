@@ -1,8 +1,12 @@
 /* ---------- Stories Section & Rings ---------- */
 .stories-row {
   display: flex;
-  gap: 16px;
-  padding: 18px 20px 20px;
+  gap: 14px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  background: var(--sw-bg-card, #FFFFFF);
+  border: 1px solid var(--sw-border, #E9E5DE);
+  border-radius: var(--sw-radius-card, 12px);
   overflow-x: auto;
   scrollbar-width: none;
   align-items: flex-start;
@@ -72,33 +76,33 @@
 }
 
 .story-ring--unseen {
-  background: linear-gradient(135deg, #ff5c7a 0%, #ffb347 52%, #2d1b4e 100%);
-  box-shadow: 0 6px 16px rgba(255, 92, 122, 0.22);
+  background: linear-gradient(135deg, #071A36 0%, #C75A49 100%);
+  box-shadow: 0 3px 10px rgba(7, 26, 54, 0.14);
 }
 
 .story-ring--seen {
-  background: #d2c8ba;
+  background: #D6D0C6;
 }
 
 .story-ring--add {
-  border: 2px dashed #d8cdbe;
-  background: rgba(255, 253, 249, 0.72);
-  color: #8b7e96;
-  font-size: 26px;
+  border: 1.5px dashed #C8C1B6;
+  background: #FAF8F3;
+  color: #686E78;
+  font-size: 24px;
   font-weight: 500;
   padding: 0;
 }
 
 .story-trigger:hover .story-ring--add {
-  border-color: #ff5c7a;
-  color: #ff5c7a;
+  border-color: #071A36;
+  color: #071A36;
 }
 
 .story-avatar-wrap {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: #fdf6ec;
+  background: #FFFFFF;
   padding: 2px;
   box-sizing: border-box;
   overflow: hidden;
@@ -119,9 +123,9 @@
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: linear-gradient(135deg, #efe4d5, #e2d1be);
-  color: #241e30;
-  font-size: 19px;
+  background: #ECE7DF;
+  color: #071A36;
+  font-size: 18px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -135,10 +139,10 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2px solid #fdf6ec;
-  background: linear-gradient(135deg, #ff5c7a, #ffb347);
+  border: 2px solid #FFFFFF;
+  background: #071A36;
   color: #ffffff;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1;
   display: flex;
@@ -146,7 +150,7 @@
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  box-shadow: 0 3px 8px rgba(36, 30, 48, 0.22);
+  box-shadow: 0 2px 6px rgba(7, 26, 54, 0.22);
 }
 
 .story-skeleton {

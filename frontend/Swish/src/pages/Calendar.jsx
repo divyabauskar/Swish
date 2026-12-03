@@ -2,9 +2,10 @@ import { API_BASE_URL } from '../config/api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import BottomNav from '../components/BottomNav';
+import AppLayout from '../components/AppLayout';
 import EditEventModal from '../components/EditEventModal';
 import FlagReasonModal from '../components/FlagReasonModal';
+import { PageHeader } from '../components/ui/Primitives';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import {
   formatLocalDate,
@@ -61,7 +62,6 @@ export default function Calendar() {
   const [deletingId, setDeletingId] = useState('');
   const [editingEvent, setEditingEvent] = useState(null);
   const [flagTarget, setFlagTarget] = useState(null);
-  const isFaculty = profile?.role === 'Faculty';
   const isAdmin = profile?.role === 'Admin';
 
   const [viewMonth, setViewMonth] = useState(() => {
@@ -269,21 +269,18 @@ export default function Calendar() {
   };
 
   return (
-    <div className="page-wrapper">
-      <BottomNav />
-      <main className="app-shell calendar-page">
-        <header className="feed-header events-top-header">
-          <div>
-            <p className="eyebrow">Shared campus schedule</p>
-            <h1>Calendar</h1>
-            <p className="subtext">Public campus events for all students.</p>
-          </div>
+    <AppLayout profile={profile}>
+      <PageHeader
+        title="Campus Calendar"
+        subtitle="Shared schedule of upcoming APSIT workshops, fests, and poll-winning events."
+        rightContent={
           <Link to="/events" className="events-calendar-link">
-            ← Back to Events
+            ← Back to Event Polls
           </Link>
-        </header>
+        }
+      />
 
-        <section className="events-list">
+      <section className="events-list" style={{ padding: 0 }}>
           {error && (
             <div role="alert" className="events-error-banner">
               <p>{error}</p>
@@ -445,12 +442,9 @@ export default function Calendar() {
                           {deletingId === selectedEvent._id ? 'Deleting…' : 'Delete'}
                         </button>
                       )}
-                      {isFaculty &&
+                      {isAdmin &&
                         !selectedEvent.flagged &&
-                        !isEventOwner(selectedEvent) &&
-                        selectedEvent.ownerRole !== 'Faculty' &&
-                        selectedEvent.createdByRole !== 'Faculty' &&
-                        selectedEvent.pollCreatorRole !== 'Faculty' && (
+                        !isEventOwner(selectedEvent) && (
                         <button
                           type="button"
                           className="event-edit-btn"
@@ -546,7 +540,6 @@ export default function Calendar() {
             </>
           )}
         </section>
-      </main>
       <EditEventModal
         event={editingEvent}
         onClose={() => setEditingEvent(null)}
@@ -567,6 +560,6 @@ export default function Calendar() {
           setStatusMsg('Event flagged for admin review.');
         }}
       />
-    </div>
+    </AppLayout>
   );
 }

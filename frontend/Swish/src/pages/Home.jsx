@@ -1,27 +1,30 @@
 import { API_BASE_URL } from '../config/api';
-import { useState, useEffect, useCallback } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import Navbar from '../components/Navbar';
-import BottomNav from '../components/BottomNav';
+import AppLayout from '../components/AppLayout';
 import CampusPulseCard from '../components/CampusPulseCard';
 import CampusPulseModal from '../components/CampusPulseModal';
-import SavePostButton from '../components/SavePostButton';
 import StoryCreatorModal from '../components/StoryCreatorModal';
 import StoryViewerModal from '../components/StoryViewerModal';
 import { getPreviewDigestFromUrl } from '../components/digestPreviewFixtures';
+import PostCard from '../components/ui/PostCard';
+import {
+  EmptyState,
+  FollowButton,
+  LoadingState,
+  ProgressBar,
+  UserAvatar,
+} from '../components/ui/Primitives';
 import '../components/Layout.css';
 import '../components/Stories.css';
 import './MyPosts.css';
+import './Home.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
-import {
-  formatLocalDate,
-  formatLocalTime,
-  getPollStatusDisplay,
-} from '../utils/pollDeadline';
-
+import { getPollStatusDisplay } from '../utils/pollDeadline';
 
 const FEED_PAGE_SIZE = 10;
+
 const currentTimeMs = () => Date.now();
 
 function dedupeStoryGroups(groups, currentUserId) {
@@ -43,7 +46,10 @@ function Home() {
   const highlightId = new URLSearchParams(location.search).get('highlight');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [digest, setDigest] = useState(null);
+  const [digest, setDigest] = useState(() => {
+    const preview = getPreviewDigestFromUrl();
+    return preview !== undefined ? preview : null;
+  });
   const [showPulseModal, setShowPulseModal] = useState(false);
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
@@ -60,9 +66,15 @@ function Home() {
   const [commentDrafts, setCommentDrafts] = useState({});
   const [expandedComments, setExpandedComments] = useState({});
 
+  // ---- Follow state for feed authors & peer suggestions ----
+  const [followMap, setFollowMap] = useState({}); // userId -> 'none'|'requested'|'following'|'follow_back'
+  const [followLoadingMap, setFollowLoadingMap] = useState({});
+  const [suggestedPeers, setSuggestedPeers] = useState([]);
+  const [openPolls, setOpenPolls] = useState([]);
+
   // ---- Flag feature state ----
   const [openMenuId, setOpenMenuId] = useState(null);
-  const [flagTarget, setFlagTarget] = useState(null); // { type: 'post'|'comment', postId, commentId, label }
+  const [flagTarget, setFlagTarget] = useState(null);
   const [flagReason, setFlagReason] = useState('');
   const [submittingFlag, setSubmittingFlag] = useState(false);
   const [toast, setToast] = useState({ message: '', type: '' });
@@ -87,9 +99,7 @@ function Home() {
       const ownId = own?.user?._id || res.data?.currentUser?._id;
       setStoryConfig(res.data?.config || null);
       setOwnStoryGroup(own);
-      setFollowedStoryGroups(
-        dedupeStoryGroups(res.data?.followedGroups, ownId)
-      );
+      setFollowedStoryGroups(dedupeStoryGroups(res.data?.followedGroups, ownId));
     } catch {
       // Keep Home usable even if stories fail to load
     } finally {
@@ -113,7 +123,7 @@ function Home() {
     };
   }, [loadStories]);
 
-  const canModerate = profile && (profile.role === 'Faculty' || profile.role === 'Admin');
+  const canModerate = profile && profile.role === 'Admin';
 
   useEffect(() => {
     let isMounted = true;
@@ -125,19 +135,19 @@ function Home() {
         const ownId = own?.user?._id || storiesRes.data?.currentUser?._id;
         setStoryConfig(storiesRes.data?.config || null);
         setOwnStoryGroup(own);
-        setFollowedStoryGroups(
-          dedupeStoryGroups(storiesRes.data?.followedGroups, ownId)
-        );
+        setFollowedStoryGroups(dedupeStoryGroups(storiesRes.data?.followedGroups, ownId));
       })
-      .catch(() => {
-        // Keep Home usable even if stories fail to load
-      })
+      .catch(() => {})
       .finally(() => {
         if (isMounted) setStoriesLoading(false);
       });
+
     Promise.all([
       axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
-      axios.get(`${API_BASE_URL}/post`, { params: { limit: FEED_PAGE_SIZE, page: 0 }, withCredentials: true }),
+      axios.get(`${API_BASE_URL}/post`, {
+        params: { limit: FEED_PAGE_SIZE, page: 0 },
+        withCredentials: true,
+      }),
     ])
       .then(([profileRes, postsRes]) => {
         if (!isMounted) return;
@@ -162,6 +172,20 @@ function Home() {
         setCommentsByPost(initialComments);
         setPosts(postsRes.data);
         setHasMorePosts(postsRes.headers['x-has-more'] === 'true');
+
+        if (profileData?._id) {
+          axios
+            .get(`${API_BASE_URL}/users/${profileData._id}/following`, { withCredentials: true })
+            .then((followingRes) => {
+              if (!isMounted) return;
+              const nextMap = {};
+              (followingRes.data || []).forEach((u) => {
+                if (u?._id) nextMap[String(u._id)] = 'following';
+              });
+              setFollowMap((prev) => ({ ...nextMap, ...prev }));
+            })
+            .catch(() => {});
+        }
 
         if (
           highlightId &&
@@ -195,15 +219,79 @@ function Home() {
             .catch(() => {});
         }
       })
-      .catch((err) => console.error('Error loading feed:', err))
+      .catch((err) => {
+        console.error('Error loading feed:', err);
+        if (err?.response?.status === 401) {
+          nav('/login');
+        }
+      })
       .finally(() => {
         if (isMounted) setLoading(false);
       });
 
+    // Right sidebar: Open Event Poll + APSIT Peers to Follow
+    axios
+      .get(`${API_BASE_URL}/events`, { withCredentials: true })
+      .then((res) => {
+        if (isMounted && Array.isArray(res.data)) {
+          setOpenPolls(res.data.filter((p) => p && p.poll && Array.isArray(p.poll.options)));
+        }
+      })
+      .catch(() => {});
+
+    Promise.allSettled([
+      axios.get(`${API_BASE_URL}/explore/profiles`, {
+        params: { limit: 15 },
+        withCredentials: true,
+      }),
+      axios.get(`${API_BASE_URL}/users/search`, {
+        params: { q: '@' },
+        withCredentials: true,
+      }),
+    ]).then(([trendingRes, searchRes]) => {
+      if (!isMounted) return;
+      const trending =
+        trendingRes.status === 'fulfilled' && Array.isArray(trendingRes.value?.data)
+          ? trendingRes.value.data
+          : [];
+      const allMatches =
+        searchRes.status === 'fulfilled' && Array.isArray(searchRes.value?.data)
+          ? searchRes.value.data
+          : [];
+
+      const byId = new Map();
+      for (const u of [...trending, ...allMatches]) {
+        if (!u?._id) continue;
+        if (u.role !== 'Student') continue;
+        const idStr = String(u._id);
+        if (!byId.has(idStr)) {
+          byId.set(idStr, u);
+        }
+      }
+
+      const studentsList = [...byId.values()];
+      // Prioritize students not yet followed, then fill up to 8 students total
+      const notFollowing = studentsList.filter(
+        (u) => u.relationshipStatus !== 'following'
+      );
+      const alreadyFollowing = studentsList.filter(
+        (u) => u.relationshipStatus === 'following'
+      );
+      const finalPeers = [...notFollowing, ...alreadyFollowing].slice(0, 8);
+
+      setSuggestedPeers(finalPeers);
+      const statusPatch = {};
+      finalPeers.forEach((u) => {
+        if (u?._id && u.relationshipStatus) {
+          statusPatch[String(u._id)] = u.relationshipStatus;
+        }
+      });
+      setFollowMap((prev) => ({ ...prev, ...statusPatch }));
+    });
+
     // Campus Pulse Digest loader
     const preview = getPreviewDigestFromUrl();
     if (preview !== undefined) {
-      setDigest(preview);
       if (preview && preview.showPopup) {
         const timer = setTimeout(() => {
           if (isMounted) setShowPulseModal(true);
@@ -236,15 +324,13 @@ function Home() {
             }, 800);
           }
         })
-        .catch(() => {
-          // Never delay, block or break Home on error
-        });
+        .catch(() => {});
     }
 
     return () => {
       isMounted = false;
     };
-  }, [highlightId]);
+  }, [highlightId, nav]);
 
   useEffect(() => {
     if (!loading && highlightId) {
@@ -252,6 +338,53 @@ function Home() {
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [loading, highlightId, posts.length]);
+
+  const handleFollowUser = async (targetUserId) => {
+    const idStr = String(targetUserId);
+    if (!idStr || followLoadingMap[idStr]) return;
+
+    const currentStatus = followMap[idStr] || 'none';
+    setFollowLoadingMap((prev) => ({ ...prev, [idStr]: true }));
+
+    try {
+      if (currentStatus === 'none') {
+        const res = await axios.post(
+          `${API_BASE_URL}/follow/${idStr}`,
+          {},
+          { withCredentials: true }
+        );
+        const nextStatus = res.data?.status || 'requested';
+        setFollowMap((prev) => ({ ...prev, [idStr]: nextStatus }));
+        showToast('Follow request sent', 'success');
+      } else if (currentStatus === 'follow_back') {
+        await axios.post(
+          `${API_BASE_URL}/follow/back/${idStr}`,
+          {},
+          { withCredentials: true }
+        );
+        setFollowMap((prev) => ({ ...prev, [idStr]: 'following' }));
+        showToast('Followed back', 'success');
+      } else if (currentStatus === 'requested' || currentStatus === 'following') {
+        await axios.delete(`${API_BASE_URL}/unfollow/${idStr}`, { withCredentials: true });
+        setFollowMap((prev) => ({ ...prev, [idStr]: 'none' }));
+        showToast(
+          currentStatus === 'requested' ? 'Follow request cancelled' : 'Unfollowed',
+          'success'
+        );
+      }
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      if (String(msg).toLowerCase().includes('already following')) {
+        setFollowMap((prev) => ({ ...prev, [idStr]: 'following' }));
+      } else if (String(msg).toLowerCase().includes('already pending')) {
+        setFollowMap((prev) => ({ ...prev, [idStr]: 'requested' }));
+      } else {
+        showToast(msg, 'error');
+      }
+    } finally {
+      setFollowLoadingMap((prev) => ({ ...prev, [idStr]: false }));
+    }
+  };
 
   const handleVote = (postId, optionIndex, currentOptions) => {
     if (!profile) return;
@@ -346,7 +479,6 @@ function Home() {
     setExpandedComments((prev) => ({ ...prev, [postId]: !prev[postId] }));
   };
 
-  // ---- Flag feature handlers ----
   const openFlagModal = (type, postId, commentId, label) => {
     setFlagTarget({ type, postId, commentId, label });
     setFlagReason('');
@@ -370,12 +502,19 @@ function Home() {
     const url = isUserReport
       ? `${API_BASE_URL}/post/${flagTarget.postId}/report`
       : flagTarget.type === 'post'
-        ? `${API_BASE_URL}/post/${flagTarget.postId}/flag`
-        : `${API_BASE_URL}/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
+      ? `${API_BASE_URL}/post/${flagTarget.postId}/flag`
+      : `${API_BASE_URL}/post/${flagTarget.postId}/comment/${flagTarget.commentId}/flag`;
 
-    (isUserReport ? axios.post(url, { reason: flagReason.trim() }, { withCredentials: true }) : axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true }))
+    (isUserReport
+      ? axios.post(url, { reason: flagReason.trim() }, { withCredentials: true })
+      : axios.patch(url, { reason: flagReason.trim() }, { withCredentials: true }))
       .then(() => {
-        showToast(isUserReport ? 'Report sent to administrators' : `${flagTarget.type === 'post' ? 'Post' : 'Comment'} flagged`, 'success');
+        showToast(
+          isUserReport
+            ? 'Report sent to administrators'
+            : `${flagTarget.type === 'post' ? 'Post' : 'Comment'} flagged`,
+          'success'
+        );
         if (flagTarget.type === 'post' && !isUserReport) {
           setPosts((prev) =>
             prev.map((p) =>
@@ -384,7 +523,7 @@ function Home() {
                 : p
             )
           );
-        } else {
+        } else if (flagTarget.type === 'comment') {
           setCommentsByPost((prev) => ({
             ...prev,
             [flagTarget.postId]: (prev[flagTarget.postId] || []).map((c) =>
@@ -400,18 +539,45 @@ function Home() {
       .finally(() => setSubmittingFlag(false));
   };
 
-  const visiblePosts = posts.filter((p) => !p.archived && !p.poll && !p.eventDetails?.eventStart && !p.calendarEventId);
+  const visiblePosts = useMemo(
+    () =>
+      posts.filter(
+        (p) =>
+          !p.archived &&
+          !p.poll &&
+          !p.eventDetails?.eventStart &&
+          !p.calendarEventId
+      ),
+    [posts]
+  );
 
   const loadMorePosts = async () => {
     if (loadingMorePosts || !hasMorePosts) return;
     setLoadingMorePosts(true);
     const nextPage = feedPage + 1;
     try {
-      const { data, headers } = await axios.get(`${API_BASE_URL}/post`, { params: { limit: FEED_PAGE_SIZE, page: nextPage }, withCredentials: true });
+      const { data, headers } = await axios.get(`${API_BASE_URL}/post`, {
+        params: { limit: FEED_PAGE_SIZE, page: nextPage },
+        withCredentials: true,
+      });
       setPosts((current) => [...current, ...data]);
-      setLikedPosts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, (post.likes || []).some((id) => String(id) === String(profile?._id))])) }));
-      setLikeCounts((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])) }));
-      setCommentsByPost((current) => ({ ...current, ...Object.fromEntries(data.map((post) => [post._id, post.comments || []])) }));
+      setLikedPosts((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          data.map((post) => [
+            post._id,
+            (post.likes || []).some((id) => String(id) === String(profile?._id)),
+          ])
+        ),
+      }));
+      setLikeCounts((current) => ({
+        ...current,
+        ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])),
+      }));
+      setCommentsByPost((current) => ({
+        ...current,
+        ...Object.fromEntries(data.map((post) => [post._id, post.comments || []])),
+      }));
       setFeedPage(nextPage);
       setHasMorePosts(headers['x-has-more'] === 'true');
     } catch (err) {
@@ -464,9 +630,7 @@ function Home() {
     (ownerId, storyId) => {
       const stripStory = (group) => {
         if (!group || String(group.user?._id) !== String(ownerId)) return group;
-        const remaining = (group.stories || []).filter(
-          (s) => String(s._id) !== String(storyId)
-        );
+        const remaining = (group.stories || []).filter((s) => String(s._id) !== String(storyId));
         return remaining.length ? { ...group, stories: remaining } : null;
       };
 
@@ -548,482 +712,357 @@ function Home() {
     };
   }, [location.search, nav]);
 
-  return (
-    <div className="page-wrapper" onClick={() => setOpenMenuId(null)}>
-      <BottomNav />
+  // Featured Open Event Poll for Right Sidebar
+  const featuredPoll = useMemo(() => {
+    const open = openPolls.find((p) => !getPollStatusDisplay(p.poll, nowMs).isClosed);
+    return open || openPolls[0] || null;
+  }, [openPolls, nowMs]);
 
-      <div className="app-shell">
-        <Navbar />
+  const featuredPollLeading = useMemo(() => {
+    if (!featuredPoll?.poll?.options?.length) return null;
+    const opts = featuredPoll.poll.options;
+    const total = opts.reduce((s, o) => s + (o.votes?.length || 0), 0);
+    let top = opts[0];
+    for (const opt of opts) {
+      if ((opt.votes?.length || 0) > (top.votes?.length || 0)) top = opt;
+    }
+    const pct = total > 0 ? Math.round(((top.votes?.length || 0) / total) * 100) : 0;
+    return { text: top.text, percent: pct, total };
+  }, [featuredPoll]);
 
-        {toast.message && (
-          <div className={`global-toast ${toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'}`} role="status">
-            {toast.message}
-          </div>
-        )}
+  const campusHeaderMeta = useMemo(() => {
+    if (!profile) return 'APSIT · Thane';
+    const parts = ['Thane'];
+    if (profile.department) parts.push(profile.department);
+    if (profile.year && profile.role === 'Student') parts.push(`Year ${profile.year}`);
+    return parts.join(' · ');
+  }, [profile]);
 
-        <div className="feed-header">
-          <p className="eyebrow">For You</p>
-          <h1>Happening on campus</h1>
-          <p className="subtext">Tuned to the accounts you follow, plus what campus can't stop talking about.</p>
-        </div>
-
-        <div className="stories-row" aria-label="Campus stories">
-          <div className="story story-add">
-            {ownStoryGroup && ownStoryGroup.stories?.length > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className="story-trigger"
-                  aria-label="View your active stories"
-                  onClick={() => openStoryViewer([ownStoryGroup, ...followedStoryGroups], 0)}
-                >
-                  <div className="story-ring story-ring--unseen">
-                    <div className="story-avatar-wrap">
-                      {profile?.profilePhoto || ownStoryGroup.user?.profilePhoto ? (
-                        <img
-                          src={profile?.profilePhoto || ownStoryGroup.user.profilePhoto}
-                          alt="Your story"
-                          className="story-avatar-img"
-                        />
-                      ) : (
-                        <span className="story-avatar-fallback">
-                          {(profile?.fullname || ownStoryGroup.user?.fullname || 'Y')[0].toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <span className="story-label">Your story</span>
-                </button>
-                <button
-                  type="button"
-                  className="story-add-badge"
-                  aria-label="Add another story"
-                  title="Add another story"
-                  onClick={() => setShowStoryCreator(true)}
-                >
-                  +
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="story-trigger"
-                aria-label="Add your story"
-                onClick={() => setShowStoryCreator(true)}
-              >
-                <div className="story-ring story-ring--add">+</div>
-                <span className="story-label">Your story</span>
-              </button>
-            )}
-          </div>
-
-          {storiesLoading && (
-            <>
-              <div className="story" aria-hidden="true">
-                <div className="story-skeleton" />
-              </div>
-              <div className="story" aria-hidden="true">
-                <div className="story-skeleton" />
-              </div>
-              <div className="story" aria-hidden="true">
-                <div className="story-skeleton" />
-              </div>
-            </>
-          )}
-
-          {!storiesLoading &&
-            followedStoryGroups.map((group, idx) => {
-              const displayName = group.user?.fullname || 'Campus User';
-              const ringClass = group.hasUnseen ? 'story-ring--unseen' : 'story-ring--seen';
-              const combinedGroups = ownStoryGroup
-                ? [ownStoryGroup, ...followedStoryGroups]
-                : followedStoryGroups;
-              const targetIndex = ownStoryGroup ? idx + 1 : idx;
-
-              return (
-                <div className="story" key={group.user._id}>
-                  <button
-                    type="button"
-                    className="story-trigger"
-                    aria-label={`View ${displayName}'s story${group.hasUnseen ? ' (new)' : ''}`}
-                    onClick={() => openStoryViewer(combinedGroups, targetIndex)}
-                  >
-                    <div className={`story-ring ${ringClass}`}>
-                      <div className="story-avatar-wrap">
-                        {group.user?.profilePhoto ? (
-                          <img
-                            src={group.user.profilePhoto}
-                            alt={displayName}
-                            className="story-avatar-img"
-                          />
-                        ) : (
-                          <span className="story-avatar-fallback">
-                            {displayName[0].toUpperCase()}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span className="story-label" title={displayName}>
-                      {displayName}
-                    </span>
-                  </button>
-                </div>
-              );
-            })}
-
-          {!storiesLoading && followedStoryGroups.length === 0 && !ownStoryGroup && (
-            <span className="stories-empty-hint">
-              No active campus stories right now — share yours!
+  const rightSidebar = (
+    <>
+      <section className="sw-widget-card" aria-label="Open Event Poll">
+        <div className="sw-widget-head">
+          <h2 className="sw-widget-title">Open Event Poll</h2>
+          {featuredPoll && !getPollStatusDisplay(featuredPoll.poll, nowMs).isClosed && (
+            <span className="sw-widget-new">
+              <span className="sw-widget-new-dot" aria-hidden="true" />
+              New
             </span>
           )}
         </div>
 
-        {/* Campus Pulse Digest Card */}
-        <CampusPulseCard digest={digest} />
+        {featuredPoll ? (
+          <>
+            <p className="sw-widget-question">
+              {featuredPoll.authorName ? `${featuredPoll.authorName} — ` : ''}
+              {featuredPoll.poll.question}
+            </p>
+            {featuredPollLeading && (
+              <>
+                <div className="sw-widget-option-row">
+                  <span>{featuredPollLeading.text}</span>
+                  <span>{featuredPollLeading.percent}%</span>
+                </div>
+                <ProgressBar value={featuredPollLeading.percent} />
+              </>
+            )}
+            <Link to={`/events?highlight=${featuredPoll._id}`} className="sw-widget-link">
+              View all event polls →
+            </Link>
+          </>
+        ) : (
+          <>
+            <p className="sw-widget-question">No open campus polls right now.</p>
+            <Link to="/events" className="sw-widget-link">
+              View all event polls →
+            </Link>
+          </>
+        )}
+      </section>
 
-        <div className="myposts-feed feed-placeholder">
-          {loading && <p className="no-posts-text">Loading feed...</p>}
+      <section className="sw-widget-card" aria-label="APSIT Peers to Follow">
+        <div className="sw-widget-head" style={{ marginBottom: 4 }}>
+          <h2 className="sw-widget-title">APSIT Peers to Follow</h2>
+        </div>
 
-          {!loading && visiblePosts.length === 0 && (
-            <p className="no-posts-text">No posts yet — be the first to share something!</p>
-          )}
-
-          {!loading &&
-            visiblePosts.map((post) => {
-              const isLiked = !!likedPosts[post._id];
-              const likeCount = likeCounts[post._id] || 0;
-              const comments = commentsByPost[post._id] || [];
-              const isExpanded = !!expandedComments[post._id];
-              const draft = commentDrafts[post._id] || '';
+        {suggestedPeers.length > 0 ? (
+          <div className="sw-peers-list">
+            {suggestedPeers.slice(0, 8).map((peer) => {
+              const peerId = String(peer._id);
+              const name = peer.fullname || peer.fullName || 'Campus Peer';
+              const meta = [peer.department, peer.year ? `Year ${peer.year}` : peer.role]
+                .filter(Boolean)
+                .join(' · ');
+              const status = followMap[peerId] ?? peer.relationshipStatus ?? 'none';
 
               return (
-                <div
-                  id={`home-post-${post._id}`}
-                  className={`ig-post ${
-                    highlightId === String(post._id) ? 'event-post-highlighted' : ''
-                  }`}
-                  key={post._id}
-                >
-                  <div className="ig-post-header">
-                    <div
-                      style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1 }}
-                      onClick={() => post.authorId && nav(`/profile/${post.authorId}`)}
-                    >
-                      {post.authorPhoto ? (
-                        <img src={post.authorPhoto} alt="" className="ig-avatar" loading="lazy" decoding="async" />
-                      ) : (
-                        <div className="ig-avatar ig-avatar-placeholder">
-                          {(post.authorName || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="ig-header-text">
-                        <p className="ig-username">{post.authorName}</p>
-                        {post.location && <p className="ig-location">📍 {post.location}</p>}
-                      </div>
-                    </div>
-
-                    {post.flagged && <span className="flag-badge">🚩 Flagged</span>}
-
-                    {profile &&
-                      !(profile._id && post.authorId && String(post.authorId) === String(profile._id)) &&
-                      !(canModerate && post.authorRole === 'Faculty') && (
-                      <div className="ig-menu-wrap" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="ig-menu-dots"
-                          aria-label={canModerate ? "Post moderation options" : "Report post"}
-                          onClick={() => setOpenMenuId(openMenuId === post._id ? null : post._id)}
-                        >
-                          ⋯
-                        </button>
-                        {openMenuId === post._id && (
-                          <div className="ig-menu-dropdown">
-                            <button
-                              type="button"
-                              onClick={() => openFlagModal('post', post._id, null, post.authorName)}
-                            >
-                              {canModerate ? '🚩 Flag Post' : '⚑ Report Post'}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {post.images && post.images.length > 0 && (
-                    <div className="ig-image-scroll">
-                      {post.images.map((img, idx) => (
-                        <img key={idx} src={img} alt="" className="ig-image" loading="lazy" decoding="async" />
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="ig-actions">
-                    <button
-                      type="button"
-                      className={`ig-action-btn ig-like-btn ${isLiked ? 'liked' : ''}`}
-                      aria-label={isLiked ? 'Unlike post' : 'Like post'}
-                      onClick={() => handleLikeToggle(post._id)}
-                    >
-                      <span>{isLiked ? '❤️' : '🤍'}</span>
-                      {likeCount > 0 && <span className="ig-action-count">{likeCount}</span>}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="ig-action-btn ig-comment-btn"
-                      aria-label="View comments"
-                      onClick={() => toggleExpandComments(post._id)}
-                    >
-                      <span>💬</span>
-                      {comments.length > 0 && (
-                        <span className="ig-action-count">{comments.length}</span>
-                      )}
-                    </button>
-
-                    <SavePostButton
-                      postId={post._id}
-                      initialSaved={savedPostIds.includes(String(post._id))}
-                      postPreview={{ image: post.images?.[0], caption: post.caption }}
-                      onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))}
-                      onError={(err) => showToast(getErrorMessage(err), 'error')}
-                    />
-                  </div>
-
-                  {likeCount > 0 && (
-                    <p className="ig-likes-count">
-                      {likeCount} {likeCount === 1 ? 'like' : 'likes'}
-                    </p>
-                  )}
-
-                  <div className="ig-post-body">
-                    {post.song && <p className="ig-song">🎵 {post.song}</p>}
-
-                    {post.driveLink && (
-                      <a
-                        href={post.driveLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="drive-link-btn"
-                      >
-                        📁 Upload Your Event Photos
-                      </a>
-                    )}
-
-                    <p className="ig-caption">
-                      <strong
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => post.authorId && nav(`/profile/${post.authorId}`)}
-                      >
-                        {post.authorName}
-                      </strong>{' '}
-                      {post.caption}
-                    </p>
-
-                    {!post.poll && post.eventDetails?.eventStart && (
-                      <div className="event-meta-pill-box">
-                        {post.eventDetails.eventTitle && (
-                          <strong>{post.eventDetails.eventTitle}</strong>
-                        )}
-                        <span>
-                          📅 {formatLocalDate(post.eventDetails.eventStart)} · 🕒{' '}
-                          {formatLocalTime(post.eventDetails.eventStart)}
-                          {post.eventDetails.eventEnd
-                            ? ` – ${formatLocalTime(post.eventDetails.eventEnd)}`
-                            : ''}
-                        </span>
-                        {post.eventDetails.eventLocation && (
-                          <span>📍 {post.eventDetails.eventLocation}</span>
-                        )}
-                        {post.eventDetails.eventDescription && (
-                          <p className="event-meta-desc">
-                            {post.eventDetails.eventDescription}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {post.poll && post.poll.options?.length > 0 && (() => {
-                      const pollOptions = post.poll.options;
-                      const totalVotes = pollOptions.reduce((sum, opt) => sum + (opt.votes?.length || 0), 0);
-                      const myVoteIndex = pollOptions.findIndex((opt) => (opt.votes || []).includes(profile?._id));
-                      const hasVoted = myVoteIndex !== -1;
-                      const statusInfo = getPollStatusDisplay(post.poll, nowMs);
-                      const showPercent = hasVoted || statusInfo.isClosed;
-
-                      return (
-                        <div className="wa-poll">
-                          <div className="wa-poll-top-row">
-                            <p className="wa-poll-question">{post.poll.question}</p>
-                            <span
-                              className={`poll-status-pill ${
-                                statusInfo.isClosed
-                                  ? 'poll-status-pill--closed'
-                                  : 'poll-status-pill--open'
-                              }`}
-                            >
-                              {statusInfo.label}
-                            </span>
-                          </div>
-                          <div className="wa-poll-options">
-                            {pollOptions.map((opt, idx) => {
-                              const voteCount = opt.votes?.length || 0;
-                              const percent = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
-                              const isSelected = myVoteIndex === idx;
-
-                              return (
-                                <div
-                                  key={idx}
-                                  className={`wa-poll-option ${showPercent ? 'wa-poll-voted' : ''} ${
-                                    isSelected ? 'wa-poll-selected' : ''
-                                  } ${statusInfo.isClosed ? 'wa-poll-disabled' : ''}`}
-                                  onClick={() => {
-                                    if (!statusInfo.isClosed && !isSelected) {
-                                      handleVote(post._id, idx, pollOptions);
-                                    }
-                                  }}
-                                >
-                                  {showPercent && (
-                                    <div className="wa-poll-fill" style={{ width: `${percent}%` }}></div>
-                                  )}
-                                  <div className="wa-poll-option-content">
-                                    <span className="wa-poll-radio">
-                                      {isSelected && <span className="wa-poll-radio-dot"></span>}
-                                    </span>
-                                    <span className="wa-poll-option-text">{opt.text}</span>
-                                    {showPercent && <span className="wa-poll-percent">{percent}%</span>}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <p className="wa-poll-footer">
-                            {totalVotes} vote{totalVotes === 1 ? '' : 's'}
-                            {statusInfo.isClosed
-                              ? ' · Final results'
-                              : hasVoted
-                              ? ' · Tap to change your vote'
-                              : ' · Select an option'}
-                          </p>
-                        </div>
-                      );
-                    })()}
-
-                    <p className="ig-timestamp">
-                      {new Date(post.createdAt).toLocaleDateString('en-US', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </p>
-                  </div>
-
-                  <div>
-                    {comments.length > 0 && !isExpanded && (
-                      <button
-                        type="button"
-                        className="ig-view-comments"
-                        onClick={() => toggleExpandComments(post._id)}
-                      >
-                        View {comments.length === 1 ? 'the' : `all ${comments.length}`} comment
-                        {comments.length === 1 ? '' : 's'}
-                      </button>
-                    )}
-
-                    {isExpanded && comments.length > 0 && (
-                      <div className="ig-comment-list">
-                        {comments.map((c, idx) => {
-                          const commentIdStr = c._id?.toString?.() || c._id;
-                          const authorIdStr = c.authorId?.toString?.() || c.authorId;
-                          const canDelete =
-                            commentIdStr &&
-                            profile &&
-                            (authorIdStr === profile._id || post.authorId === profile._id);
-
-                          return (
-                            <p className="ig-comment-item" key={commentIdStr || idx}>
-                              <strong
-                                style={{ cursor: 'pointer' }}
-                                onClick={() => c.authorId && nav(`/profile/${c.authorId}`)}
-                              >
-                                {c.authorName}
-                              </strong>{' '}
-                              {c.text}
-                              {c.flagged && <span className="flag-badge-inline">🚩</span>}
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  className="ig-comment-delete"
-                                  onClick={() => handleCommentDelete(post._id, commentIdStr)}
-                                >
-                                  ✕
-                                </button>
-                              )}
-                              {canModerate &&
-                                commentIdStr &&
-                                !c.flagged &&
-                                String(authorIdStr || '') !== String(profile?._id || '') &&
-                                c.authorRole !== 'Faculty' && (
-                                <button
-                                  type="button"
-                                  className="ig-comment-flag"
-                                  onClick={() => openFlagModal('comment', post._id, commentIdStr, c.authorName)}
-                                >
-                                  Flag
-                                </button>
-                              )}
-                            </p>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="ig-comment-input-row">
-                      <input
-                        type="text"
-                        className="ig-comment-input"
-                        aria-label={`Write a comment on ${post.authorName || 'this post'}'s post`}
-                        placeholder="Add a comment..."
-                        value={draft}
-                        onChange={(e) => handleCommentDraftChange(post._id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleCommentSubmit(post._id);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className={`ig-comment-post-btn ${draft.trim() ? 'active' : ''}`}
-                        onClick={() => handleCommentSubmit(post._id)}
-                      >
-                        Post
-                      </button>
+                <div className="sw-peer-row" key={peerId}>
+                  <div className="sw-peer-info" onClick={() => nav(`/profile/${peerId}`)}>
+                    <UserAvatar src={peer.profilePhoto} name={name} size="sm" />
+                    <div className="sw-peer-copy">
+                      <p className="sw-peer-name">{name}</p>
+                      {meta && <p className="sw-peer-meta">{meta}</p>}
                     </div>
                   </div>
+                  <FollowButton
+                    status={status}
+                    loading={!!followLoadingMap[peerId]}
+                    onClick={() => handleFollowUser(peerId)}
+                  />
                 </div>
               );
             })}
+          </div>
+        ) : (
+          <p className="sw-widget-question" style={{ marginTop: 8, marginBottom: 0 }}>
+            Discover students and faculty across APSIT departments.
+          </p>
+        )}
+
+        <Link to="/search" className="sw-widget-link">
+          Find more peers →
+        </Link>
+      </section>
+    </>
+  );
+
+  return (
+    <AppLayout
+      profile={profile}
+      rightSidebar={rightSidebar}
+      onRootClick={() => setOpenMenuId(null)}
+    >
+      {toast.message && (
+        <div
+          className={`global-toast ${
+            toast.type === 'error' ? 'post-toast-error' : 'post-toast-success'
+          }`}
+          role="status"
+        >
+          {toast.message}
         </div>
-        {hasMorePosts && <button className="load-more-posts" onClick={loadMorePosts} disabled={loadingMorePosts}>{loadingMorePosts ? 'Loading…' : 'Load more posts'}</button>}
+      )}
+
+      <div className="feed-top-bar" style={{ marginBottom: 18 }}>
+        <h1 className="feed-title">Campus Feed</h1>
+        <p className="feed-campus-meta">{campusHeaderMeta}</p>
       </div>
+
+      {/* Campus Stories */}
+      <div className="stories-row" aria-label="Campus stories">
+        <div className="story story-add">
+          {ownStoryGroup && ownStoryGroup.stories?.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="story-trigger"
+                aria-label="View your active stories"
+                onClick={() => openStoryViewer([ownStoryGroup, ...followedStoryGroups], 0)}
+              >
+                <div className="story-ring story-ring--unseen">
+                  <div className="story-avatar-wrap">
+                    {profile?.profilePhoto || ownStoryGroup.user?.profilePhoto ? (
+                      <img
+                        src={profile?.profilePhoto || ownStoryGroup.user.profilePhoto}
+                        alt="Your story"
+                        className="story-avatar-img"
+                      />
+                    ) : (
+                      <span className="story-avatar-fallback">
+                        {(profile?.fullname || ownStoryGroup.user?.fullname || 'Y')[0].toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="story-label">Your story</span>
+              </button>
+              <button
+                type="button"
+                className="story-add-badge"
+                aria-label="Add another story"
+                title="Add another story"
+                onClick={() => setShowStoryCreator(true)}
+              >
+                +
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="story-trigger"
+              aria-label="Add your story"
+              onClick={() => setShowStoryCreator(true)}
+            >
+              <div className="story-ring story-ring--add">+</div>
+              <span className="story-label">Your story</span>
+            </button>
+          )}
+        </div>
+
+        {storiesLoading && (
+          <>
+            <div className="story" aria-hidden="true">
+              <div className="story-skeleton" />
+            </div>
+            <div className="story" aria-hidden="true">
+              <div className="story-skeleton" />
+            </div>
+            <div className="story" aria-hidden="true">
+              <div className="story-skeleton" />
+            </div>
+          </>
+        )}
+
+        {!storiesLoading &&
+          followedStoryGroups.map((group, idx) => {
+            const displayName = group.user?.fullname || 'Campus User';
+            const ringClass = group.hasUnseen ? 'story-ring--unseen' : 'story-ring--seen';
+            const combinedGroups = ownStoryGroup
+              ? [ownStoryGroup, ...followedStoryGroups]
+              : followedStoryGroups;
+            const targetIndex = ownStoryGroup ? idx + 1 : idx;
+
+            return (
+              <div className="story" key={group.user._id}>
+                <button
+                  type="button"
+                  className="story-trigger"
+                  aria-label={`View ${displayName}'s story${group.hasUnseen ? ' (new)' : ''}`}
+                  onClick={() => openStoryViewer(combinedGroups, targetIndex)}
+                >
+                  <div className={`story-ring ${ringClass}`}>
+                    <div className="story-avatar-wrap">
+                      {group.user?.profilePhoto ? (
+                        <img
+                          src={group.user.profilePhoto}
+                          alt={displayName}
+                          className="story-avatar-img"
+                        />
+                      ) : (
+                        <span className="story-avatar-fallback">
+                          {displayName[0].toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="story-label" title={displayName}>
+                    {displayName}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+
+        {!storiesLoading && followedStoryGroups.length === 0 && !ownStoryGroup && (
+          <span className="stories-empty-hint">
+            No active campus stories right now — share yours!
+          </span>
+        )}
+      </div>
+
+      {/* Campus Pulse Digest Card */}
+      <CampusPulseCard digest={digest} />
+
+      <div className="feed-list">
+        {loading && <LoadingState message="Loading campus feed…" />}
+
+        {!loading && visiblePosts.length === 0 && (
+          <EmptyState
+            title="No posts in this feed yet"
+            description="Be the first to share an update with APSIT!"
+          />
+        )}
+
+        {!loading &&
+          visiblePosts.map((post) => {
+            const authorIdStr = post.authorId ? String(post.authorId) : '';
+            const followStatus = authorIdStr ? followMap[authorIdStr] || 'none' : undefined;
+
+            return (
+              <PostCard
+                key={post._id}
+                post={post}
+                profile={profile}
+                isHighlighted={highlightId === String(post._id)}
+                isLiked={!!likedPosts[post._id]}
+                likeCount={likeCounts[post._id] || 0}
+                isSaved={savedPostIds.includes(String(post._id))}
+                comments={commentsByPost[post._id] || []}
+                isExpanded={!!expandedComments[post._id]}
+                commentDraft={commentDrafts[post._id] || ''}
+                followStatus={followStatus}
+                followLoading={!!followLoadingMap[authorIdStr]}
+                showFollowButton={Boolean(authorIdStr)}
+                onFollowAction={(p) => handleFollowUser(p.authorId)}
+                onNavigateProfile={(id) => nav(`/profile/${id}`)}
+                onLikeToggle={handleLikeToggle}
+                onToggleComments={toggleExpandComments}
+                onCommentDraftChange={handleCommentDraftChange}
+                onCommentSubmit={handleCommentSubmit}
+                onCommentDelete={handleCommentDelete}
+                onSaveChange={(id, saved) =>
+                  setSavedPostIds((current) =>
+                    saved
+                      ? [...new Set([...current, String(id)])]
+                      : current.filter((item) => item !== String(id))
+                  )
+                }
+                onSaveError={(err) => showToast(getErrorMessage(err), 'error')}
+                onVote={handleVote}
+                nowMs={nowMs}
+                canModerate={canModerate}
+                openMenuId={openMenuId}
+                setOpenMenuId={setOpenMenuId}
+                onFlagPost={(p) => openFlagModal('post', p._id, null, p.authorName)}
+                onFlagComment={(pid, cid, authorName) =>
+                  openFlagModal('comment', pid, cid, authorName)
+                }
+              />
+            );
+          })}
+      </div>
+
+      {hasMorePosts && (
+        <button
+          className="load-more-posts"
+          onClick={loadMorePosts}
+          disabled={loadingMorePosts}
+        >
+          {loadingMorePosts ? 'Loading…' : 'Load more posts'}
+        </button>
+      )}
 
       {flagTarget && (
         <div className="modal-overlay" onClick={closeFlagModal}>
           <div className="warning-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>{flagTarget.type === 'post' && !canModerate ? 'Report Post' : `Flag ${flagTarget.type === 'post' ? 'Post' : 'Comment'}`}</h3>
+            <h3>
+              {flagTarget.type === 'post' && !canModerate
+                ? 'Report Post'
+                : `Flag ${flagTarget.type === 'post' ? 'Post' : 'Comment'}`}
+            </h3>
             <p className="warning-modal-subtitle">
-              By <strong>{flagTarget.label}</strong> — explain why this {flagTarget.type} violates college rules.
+              By <strong>{flagTarget.label}</strong> — explain why this {flagTarget.type} violates
+              college rules.
             </p>
             <form onSubmit={handleSubmitFlag}>
               <textarea
                 aria-label="Reason for report or flag"
-                placeholder={flagTarget.type === 'post' && !canModerate ? 'Describe the issue for administrators...' : 'Write the reason for flagging...'}
+                placeholder={
+                  flagTarget.type === 'post' && !canModerate
+                    ? 'Describe the issue for administrators...'
+                    : 'Write the reason for flagging...'
+                }
                 value={flagReason}
                 onChange={(e) => setFlagReason(e.target.value)}
                 required
               />
               <div className="modal-actions">
                 <button type="submit" disabled={submittingFlag}>
-                  {submittingFlag ? 'Sending...' : flagTarget.type === 'post' && !canModerate ? 'Send report' : 'Flag'}
+                  {submittingFlag
+                    ? 'Sending...'
+                    : flagTarget.type === 'post' && !canModerate
+                    ? 'Send report'
+                    : 'Flag'}
                 </button>
                 <button type="button" onClick={closeFlagModal} disabled={submittingFlag}>
                   Cancel
@@ -1070,7 +1109,7 @@ function Home() {
           onOpenCreator={() => setShowStoryCreator(true)}
         />
       )}
-    </div>
+    </AppLayout>
   );
 }
 

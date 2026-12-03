@@ -1,6 +1,6 @@
 import { API_BASE_URL } from '../config/api';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import './Form.css';
 import axios from 'axios';
 import { getErrorMessage } from '../utils/getErrorMessage';
@@ -18,6 +18,20 @@ function Signup() {
     let [verificationPending, setVerificationPending] = useState(false);
     let [verificationCode, setVerificationCode] = useState("");
     let nav = useNavigate();
+
+    useEffect(() => {
+        let active = true;
+        axios
+            .get(`${API_BASE_URL}/profile`, { withCredentials: true })
+            .then((res) => {
+                if (!active) return;
+                nav(res.data?.role === "Admin" ? "/admin-dashboard" : "/home", { replace: true });
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [nav]);
 
     let showToast = (message, type = "success") => {
         setToast({ message, type });
@@ -58,6 +72,7 @@ function Signup() {
             )}
 
             <form className="form-card" onSubmit={handleSubmit}>
+                <Link to="/" className="form-back-link">&larr; Back to Swish</Link>
                 <h2>{verificationPending ? "Verify your campus email" : "Create Account"}</h2>
                 <p className="form-subtitle">{verificationPending ? `Enter the 6-digit code sent to ${email}` : "Join your campus community"}</p>
 

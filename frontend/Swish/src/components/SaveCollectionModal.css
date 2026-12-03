@@ -21,14 +21,15 @@
   width: 100%;
   max-width: 440px;
   max-height: 82vh;
-  background: #FDF6EC;
-  color: #241E30;
-  border-radius: 22px 22px 0 0;
-  box-shadow: 0 -10px 40px rgba(24, 18, 32, 0.25);
+  background: var(--sw-bg-card, #FFFFFF);
+  color: var(--sw-text-primary, #182235);
+  border: 1px solid var(--sw-border, #E9E5DE);
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--sw-shadow-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--sw-font-sans);
   animation: saveSheetSlideUp 0.18s ease-out;
 }
 

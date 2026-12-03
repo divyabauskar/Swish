@@ -2,12 +2,18 @@ import { API_BASE_URL } from '../config/api';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import Navbar from '../components/Navbar';
-import BottomNav from '../components/BottomNav';
+import AppLayout from '../components/AppLayout';
+import PostCard from '../components/ui/PostCard';
+import {
+  EmptyState,
+  FollowButton,
+  LoadingState,
+  PageHeader,
+  UserAvatar,
+} from '../components/ui/Primitives';
 import '../components/Layout.css';
 import './MyPosts.css';
 import './Explore.css';
-import SavePostButton from '../components/SavePostButton';
 
 function Explore() {
   const nav = useNavigate();
@@ -18,7 +24,6 @@ function Explore() {
   const [posts, setPosts] = useState([]);
   const [profiles, setProfiles] = useState([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
-  const [loadingProfiles, setLoadingProfiles] = useState(true);
   const [profileActionLoading, setProfileActionLoading] = useState({});
 
   // Likes & comments state for posts
@@ -29,19 +34,18 @@ function Explore() {
   const [expandedComments, setExpandedComments] = useState({});
   const likingInProgressRef = useRef(new Set());
 
-  // Fetch current user profile
   useEffect(() => {
     axios
       .get(`${API_BASE_URL}/profile`, { withCredentials: true })
-      .then((res) => { setProfile(res.data); setSavedPostIds((res.data.savedPostIds || []).map(String)); })
+      .then((res) => {
+        setProfile(res.data);
+        setSavedPostIds((res.data.savedPostIds || []).map(String));
+      })
       .catch((err) => console.error('Error loading current user profile:', err));
   }, []);
 
-  // Fetch trending people and trending posts
   useEffect(() => {
     let isMounted = true;
-    setLoadingPosts(true);
-    setLoadingProfiles(true);
 
     axios
       .get(`${API_BASE_URL}/explore/trending`, { withCredentials: true })
@@ -75,7 +79,6 @@ function Explore() {
       .finally(() => {
         if (isMounted) {
           setLoadingPosts(false);
-          setLoadingProfiles(false);
         }
       });
 
@@ -84,7 +87,6 @@ function Explore() {
     };
   }, []);
 
-  // Derive liked map from posts and profile?._id
   const profileId = profile?._id;
   const derivedLiked = useMemo(() => {
     const map = {};
@@ -99,17 +101,12 @@ function Explore() {
     return map;
   }, [posts, profileId]);
 
-  // Handle like toggle
   const handleLikeToggle = (postId) => {
-    if (likingInProgressRef.current.has(postId)) {
-      return;
-    }
+    if (likingInProgressRef.current.has(postId)) return;
     likingInProgressRef.current.add(postId);
 
     const wasLiked =
-      likedOverrides[postId] !== undefined
-        ? likedOverrides[postId]
-        : !!derivedLiked[postId];
+      likedOverrides[postId] !== undefined ? likedOverrides[postId] : !!derivedLiked[postId];
     const prevCount = likeCounts[postId] || 0;
 
     setLikedOverrides((prev) => ({ ...prev, [postId]: !wasLiked }));
@@ -139,7 +136,6 @@ function Explore() {
       });
   };
 
-  // Comments handlers
   const handleCommentDraftChange = (postId, value) => {
     setCommentDrafts((prev) => ({ ...prev, [postId]: value }));
   };
@@ -179,7 +175,6 @@ function Explore() {
     setExpandedComments((prev) => ({ ...prev, [postId]: !prev[postId] }));
   };
 
-  // Follow actions in discovery section
   const handleProfileFollowAction = async (targetUser) => {
     const targetId = targetUser._id;
     if (profileActionLoading[targetId]) return;
@@ -189,7 +184,6 @@ function Explore() {
 
     try {
       if (currentStatus === 'none') {
-        // Send follow request
         const res = await axios.post(
           `${API_BASE_URL}/follow/${targetId}`,
           {},
@@ -200,7 +194,6 @@ function Explore() {
           prev.map((u) => (u._id === targetId ? { ...u, relationshipStatus: newStatus } : u))
         );
       } else if (currentStatus === 'follow_back') {
-        // Follow back
         await axios.post(
           `${API_BASE_URL}/follow/back/${targetId}`,
           {},
@@ -218,7 +211,6 @@ function Explore() {
           )
         );
       } else if (currentStatus === 'requested' || currentStatus === 'following') {
-        // Unfollow or cancel request
         await axios.delete(`${API_BASE_URL}/unfollow/${targetId}`, { withCredentials: true });
         setProfiles((prev) =>
           prev.map((u) =>
@@ -244,310 +236,129 @@ function Explore() {
   };
 
   return (
-    <div className="page-wrapper">
-      <BottomNav />
-      {saveError && <div className="global-toast" role="alert">{saveError}</div>}
-
-      <div className="app-shell">
-        <Navbar />
-
-        <div className="feed-header explore-header">
-          <p className="eyebrow">Discover</p>
-          <h1>Explore Campus</h1>
-          <p className="subtext">
-            Discover what's trending across your campus.
-          </p>
+    <AppLayout profile={profile}>
+      {saveError && (
+        <div className="global-toast" role="alert">
+          {saveError}
         </div>
+      )}
 
-        {/* Profiles Discovery Section: Trending People */}
-        {profiles.length > 0 && (
-          <div className="explore-profiles-section">
-            <div className="explore-section-title-wrap">
-              <h2 className="explore-section-title">🔥 Trending People</h2>
-            </div>
+      <PageHeader
+        title="Explore Campus"
+        subtitle="Discover trending peers and top discussions across APSIT departments."
+      />
 
-            <div className="explore-profiles-scroll">
-              {profiles.map((u) => {
-                const isActioning = !!profileActionLoading[u._id];
-                const displayName = u.fullname || u.fullName || 'Campus User';
-
-                return (
-                  <div className="explore-profile-card" key={u._id}>
-                    <div
-                      className="explore-profile-avatar-wrap"
-                      onClick={() => nav(`/profile/${u._id}`)}
-                    >
-                      {u.profilePhoto ? (
-                        <img src={u.profilePhoto} alt="" className="explore-profile-avatar" />
-                      ) : (
-                        <div className="explore-profile-avatar-placeholder">
-                          {displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                    </div>
-
-                    <p
-                      className="explore-profile-name"
-                      title={displayName}
-                      onClick={() => nav(`/profile/${u._id}`)}
-                    >
-                      {displayName}
-                    </p>
-
-                    <p className="explore-profile-dept" title={u.department || u.role || 'Student'}>
-                      {u.department || u.role || 'Student'}
-                    </p>
-
-                    <p className="explore-profile-stats">
-                      {u.followerCount || 0} {u.followerCount === 1 ? 'follower' : 'followers'}
-                    </p>
-
-                    {u.relationshipStatus === 'none' && (
-                      <button
-                        type="button"
-                        className="btn-explore-follow"
-                        disabled={isActioning}
-                        onClick={() => handleProfileFollowAction(u)}
-                      >
-                        {isActioning ? '...' : 'Follow'}
-                      </button>
-                    )}
-
-                    {u.relationshipStatus === 'requested' && (
-                      <button
-                        type="button"
-                        className="btn-explore-requested"
-                        disabled={isActioning}
-                        onClick={() => handleProfileFollowAction(u)}
-                        title="Click to cancel follow request"
-                      >
-                        {isActioning ? '...' : 'Requested'}
-                      </button>
-                    )}
-
-                    {u.relationshipStatus === 'following' && (
-                      <button
-                        type="button"
-                        className="btn-explore-following"
-                        disabled={isActioning}
-                        onClick={() => handleProfileFollowAction(u)}
-                        title="Click to unfollow"
-                      >
-                        {isActioning ? '...' : 'Following'}
-                      </button>
-                    )}
-
-                    {u.relationshipStatus === 'follow_back' && (
-                      <button
-                        type="button"
-                        className="btn-explore-follow-back"
-                        disabled={isActioning}
-                        onClick={() => handleProfileFollowAction(u)}
-                      >
-                        {isActioning ? '...' : 'Follow Back'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+      {profiles.length > 0 && (
+        <section className="explore-profiles-section" style={{ marginBottom: 24 }}>
+          <div className="explore-section-title-wrap">
+            <h2 className="explore-section-title">Trending People</h2>
           </div>
-        )}
 
-        {/* Section Heading: Trending Posts */}
-        <div style={{ margin: '14px 0 10px 4px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 className="explore-section-title">🔥 Trending Posts</h2>
-          <span style={{ fontSize: '12px', color: '#8C8494', fontWeight: 600 }}>
-            {posts.length} {posts.length === 1 ? 'post' : 'posts'}
-          </span>
-        </div>
-
-        {/* Posts Feed */}
-        <div className="myposts-feed feed-placeholder">
-          {loadingPosts && <p className="no-posts-text">Loading trending posts...</p>}
-
-          {!loadingPosts && posts.length === 0 && (
-            <p className="no-posts-text">No trending posts right now. Check back soon!</p>
-          )}
-
-          {!loadingPosts &&
-            posts.map((post) => {
-              const isLiked =
-                likedOverrides[post._id] !== undefined
-                  ? likedOverrides[post._id]
-                  : !!derivedLiked[post._id];
-              const likeCount = likeCounts[post._id] || 0;
-              const comments = commentsByPost[post._id] || [];
-              const isExpanded = !!expandedComments[post._id];
-              const draft = commentDrafts[post._id] || '';
+          <div className="explore-profiles-scroll">
+            {profiles.map((u) => {
+              const isActioning = !!profileActionLoading[u._id];
+              const displayName = u.fullname || u.fullName || 'Campus User';
 
               return (
-                <div className="ig-post" key={post._id}>
-                  <div className="ig-post-header">
-                    <div
-                      style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1 }}
-                      onClick={() => post.authorId && nav(`/profile/${post.authorId}`)}
-                    >
-                      {post.authorPhoto ? (
-                        <img src={post.authorPhoto} alt="" className="ig-avatar" />
-                      ) : (
-                        <div className="ig-avatar ig-avatar-placeholder">
-                          {(post.authorName || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="ig-header-text">
-                        <p className="ig-username">{post.authorName}</p>
-                        {post.location && <p className="ig-location">📍 {post.location}</p>}
-                      </div>
-                    </div>
-
-                    {post.isTrending && (
-                      <span className="post-trend-badge">🔥 Trending</span>
-                    )}
+                <div className="explore-profile-card" key={u._id}>
+                  <div
+                    className="explore-profile-avatar-wrap"
+                    onClick={() => nav(`/profile/${u._id}`)}
+                  >
+                    <UserAvatar src={u.profilePhoto} name={displayName} size="lg" />
                   </div>
 
-                  {post.images && post.images.length > 0 && (
-                    <div className="ig-image-scroll">
-                      {post.images.map((img, idx) => (
-                        <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
-                      ))}
-                    </div>
-                  )}
+                  <p
+                    className="explore-profile-name"
+                    title={displayName}
+                    onClick={() => nav(`/profile/${u._id}`)}
+                  >
+                    {displayName}
+                  </p>
 
-                  <div className="ig-actions">
-                    <button
-                      type="button"
-                      className={`ig-action-btn ig-like-btn ${isLiked ? 'liked' : ''}`}
-                      onClick={() => handleLikeToggle(post._id)}
-                    >
-                      <span>{isLiked ? '❤️' : '🤍'}</span>
-                      {likeCount > 0 && <span className="ig-action-count">{likeCount}</span>}
-                    </button>
+                  <p className="explore-profile-dept" title={u.department || u.role || 'Student'}>
+                    {u.department || u.role || 'Student'}
+                  </p>
 
-                    <button
-                      type="button"
-                      className="ig-action-btn ig-comment-btn"
-                      onClick={() => toggleExpandComments(post._id)}
-                    >
-                      <span>💬</span>
-                      {comments.length > 0 && (
-                        <span className="ig-action-count">{comments.length}</span>
-                      )}
-                    </button>
-                    <SavePostButton postId={post._id} initialSaved={savedPostIds.includes(String(post._id))} postPreview={{ image: post.images?.[0], caption: post.caption }} onChange={(id, saved) => setSavedPostIds((current) => saved ? [...new Set([...current, String(id)])] : current.filter((item) => item !== String(id)))} onError={(err) => setSaveError(err.response?.data || 'Could not update saved posts.')} />
-                  </div>
+                  <p className="explore-profile-stats">
+                    {u.followerCount || 0} {u.followerCount === 1 ? 'follower' : 'followers'}
+                  </p>
 
-                  {likeCount > 0 && (
-                    <p className="ig-likes-count">
-                      {likeCount} {likeCount === 1 ? 'like' : 'likes'}
-                    </p>
-                  )}
-
-                  <div className="ig-post-body">
-                    {post.song && <p className="ig-song">🎵 {post.song}</p>}
-
-                    {post.driveLink && (
-                      <a
-                        href={post.driveLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="drive-link-btn"
-                      >
-                        📁 Upload Your Event Photos
-                      </a>
-                    )}
-
-                    <p className="ig-caption">
-                      <strong
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => post.authorId && nav(`/profile/${post.authorId}`)}
-                      >
-                        {post.authorName}
-                      </strong>{' '}
-                      {post.caption}
-                    </p>
-
-                    <p className="ig-timestamp">
-                      {new Date(post.createdAt).toLocaleDateString('en-US', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </p>
-                  </div>
-
-                  <div>
-                    {comments.length > 0 && !isExpanded && (
-                      <button
-                        type="button"
-                        className="ig-view-comments"
-                        onClick={() => toggleExpandComments(post._id)}
-                      >
-                        View {comments.length === 1 ? 'the' : `all ${comments.length}`} comment
-                        {comments.length === 1 ? '' : 's'}
-                      </button>
-                    )}
-
-                    {isExpanded && comments.length > 0 && (
-                      <div className="ig-comment-list">
-                        {comments.map((c, idx) => {
-                          const commentIdStr = c._id?.toString?.() || c._id;
-                          const authorIdStr = c.authorId?.toString?.() || c.authorId;
-                          const canDelete =
-                            commentIdStr &&
-                            profile &&
-                            (authorIdStr === profile._id || post.authorId === profile._id);
-
-                          return (
-                            <p className="ig-comment-item" key={commentIdStr || idx}>
-                              <strong
-                                style={{ cursor: 'pointer' }}
-                                onClick={() => c.authorId && nav(`/profile/${c.authorId}`)}
-                              >
-                                {c.authorName}
-                              </strong>{' '}
-                              {c.text}
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  className="ig-comment-delete"
-                                  onClick={() => handleCommentDelete(post._id, commentIdStr)}
-                                >
-                                  ✕
-                                </button>
-                              )}
-                            </p>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="ig-comment-input-row">
-                      <input
-                        type="text"
-                        className="ig-comment-input"
-                        placeholder="Add a comment..."
-                        value={draft}
-                        onChange={(e) => handleCommentDraftChange(post._id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleCommentSubmit(post._id);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className={`ig-comment-post-btn ${draft.trim() ? 'active' : ''}`}
-                        onClick={() => handleCommentSubmit(post._id)}
-                      >
-                        Post
-                      </button>
-                    </div>
-                  </div>
+                  <FollowButton
+                    status={u.relationshipStatus || 'none'}
+                    loading={isActioning}
+                    onClick={() => handleProfileFollowAction(u)}
+                  />
                 </div>
               );
             })}
-        </div>
+          </div>
+        </section>
+      )}
+
+      <div
+        style={{
+          margin: '8px 0 14px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <h2 className="explore-section-title">Trending Posts</h2>
+        <span style={{ fontSize: '12.5px', color: 'var(--sw-text-secondary)', fontWeight: 600 }}>
+          {posts.length} {posts.length === 1 ? 'post' : 'posts'}
+        </span>
       </div>
-    </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {loadingPosts && <LoadingState message="Loading trending posts…" />}
+
+        {!loadingPosts && posts.length === 0 && (
+          <EmptyState
+            title="No trending posts right now"
+            description="Check back soon as new discussions gain momentum across campus."
+          />
+        )}
+
+        {!loadingPosts &&
+          posts.map((post) => {
+            const isLiked =
+              likedOverrides[post._id] !== undefined
+                ? likedOverrides[post._id]
+                : !!derivedLiked[post._id];
+
+            return (
+              <PostCard
+                key={post._id}
+                post={post}
+                profile={profile}
+                isLiked={isLiked}
+                likeCount={likeCounts[post._id] || 0}
+                isSaved={savedPostIds.includes(String(post._id))}
+                comments={commentsByPost[post._id] || []}
+                isExpanded={!!expandedComments[post._id]}
+                commentDraft={commentDrafts[post._id] || ''}
+                onNavigateProfile={(id) => nav(`/profile/${id}`)}
+                onLikeToggle={handleLikeToggle}
+                onToggleComments={toggleExpandComments}
+                onCommentDraftChange={handleCommentDraftChange}
+                onCommentSubmit={handleCommentSubmit}
+                onCommentDelete={handleCommentDelete}
+                onSaveChange={(id, saved) =>
+                  setSavedPostIds((current) =>
+                    saved
+                      ? [...new Set([...current, String(id)])]
+                      : current.filter((item) => item !== String(id))
+                  )
+                }
+                onSaveError={(err) =>
+                  setSaveError(err.response?.data || 'Could not update saved posts.')
+                }
+              />
+            );
+          })}
+      </div>
+    </AppLayout>
   );
 }
 
