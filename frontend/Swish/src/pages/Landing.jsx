@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
-import { API_BASE_URL } from '../config/api';
 import {
   ChatIcon,
   ChevronRightIcon,
@@ -15,34 +13,17 @@ import './Landing.css';
 
 function Landing() {
   const nav = useNavigate();
-  const [checkingAuth, setCheckingAuth] = useState(true);
   const [stage, setStage] = useState('landing');
   const stageRef = useRef(null);
   const rafRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
-    axios
-      .get(`${API_BASE_URL}/profile`, { withCredentials: true })
-      .then((res) => {
-        if (!active) return;
-        if (res.data?.role === 'Admin') {
-          nav('/admin-dashboard', { replace: true });
-        } else {
-          nav('/home', { replace: true });
-        }
-      })
-      .catch(() => {
-        if (active) setCheckingAuth(false);
-      });
-
     return () => {
-      active = false;
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
       }
     };
-  }, [nav]);
+  }, []);
 
   const handleStagePointerMove = (e) => {
     if (e.pointerType !== 'mouse' || !stageRef.current) return;
@@ -68,10 +49,6 @@ function Landing() {
     stageRef.current.style.setProperty('--stage-rx', '3deg');
     stageRef.current.style.setProperty('--stage-ry', '-5deg');
   };
-
-  if (checkingAuth) {
-    return <div className="sw-landing-checking" aria-busy="true" />;
-  }
 
   return (
     <div className="sw-landing-shell">
