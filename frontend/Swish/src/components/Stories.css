@@ -1302,3 +1302,5 @@
   cursor: not-allowed;
 }
 
+
+.story-camera-launch{width:100%;margin-top:10px;padding:11px 16px;border:1px solid #e1d5c5;border-radius:12px;background:#fff;color:#403348;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.story-camera-launch:hover{border-color:#ff9a67;background:#fffaf4}.story-camera-box{width:100%;max-height:390px;aspect-ratio:9/14;display:flex;flex-direction:column;overflow:hidden;border-radius:18px;background:#171221}.story-camera-box>.story-preview-media{flex:1;min-height:0;object-fit:cover}.story-camera-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:7px;padding:10px;background:#211a2b}.story-camera-actions .story-btn-primary,.story-camera-actions .story-btn-secondary{padding:8px 13px;font-size:12px}.story-btn-recording{border:0;border-radius:999px;padding:8px 13px;background:#d83c54;color:white;font-size:12px;font-weight:700;cursor:pointer}.story-camera-recording-indicator{align-self:center;padding:0 0 9px;color:#fff;font-size:11px;font-weight:700;background:#211a2b}.story-camera-launch:disabled{opacity:.55;cursor:not-allowed}

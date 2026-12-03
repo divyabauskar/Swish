@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { API_BASE_URL } from "../config/api";
 import { getErrorMessage } from "../utils/getErrorMessage";
@@ -44,13 +44,18 @@ function formatMb(bytes) {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
 }
 
-function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
+function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add to your story', submitLabel = 'Share story' }) {
   const maxImageBytes = config?.maxImageBytes || 5 * 1024 * 1024;
   const maxVideoBytes = config?.maxVideoBytes || 25 * 1024 * 1024;
   const maxVideoDurationSec = config?.maxVideoDurationSec || 30;
   const maxCaptionLength = config?.maxCaptionLength || 300;
 
   const fileInputRef = useRef(null);
+  const cameraVideoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recordingChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [mediaKind, setMediaKind] = useState("");
@@ -58,8 +63,24 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
   const [caption, setCaption] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+
+  const stopCamera = useCallback(() => {
+    if (recordingTimerRef.current) {
+      clearTimeout(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    recorderRef.current = null;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setCameraActive(false);
+    setIsRecording(false);
+  }, []);
 
   const resetMedia = () => {
+    stopCamera();
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
     }
@@ -82,6 +103,18 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, submitting, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) stopCamera();
+  }, [isOpen, stopCamera]);
+
+  useEffect(() => () => stopCamera(), [stopCamera]);
+
+  useEffect(() => {
+    if (cameraActive && cameraVideoRef.current && cameraStreamRef.current) {
+      cameraVideoRef.current.srcObject = cameraStreamRef.current;
+    }
+  }, [cameraActive]);
 
   useEffect(() => {
     return () => {
@@ -151,6 +184,114 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
     setDurationSec(null);
   };
 
+  const openCamera = async () => {
+    setError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Live camera access is unavailable in this browser. Try a secure connection or choose a file instead.");
+      return;
+    }
+    try {
+      resetMedia();
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: true });
+      cameraStreamRef.current = stream;
+      setCameraActive(true);
+    } catch (err) {
+      setError(err?.name === "NotAllowedError"
+        ? "Allow camera access in your browser to capture a campus moment."
+        : "Could not open the camera. Check that it is connected and available.");
+    }
+  };
+
+  const capturePhoto = () => {
+    const video = cameraVideoRef.current;
+    if (!video || !video.videoWidth) {
+      setError("The camera is still starting. Try again in a moment.");
+      return;
+    }
+    const scale = Math.min(1, 1600 / video.videoWidth, 1600 / video.videoHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setError("Could not capture the photo. Please try again.");
+        return;
+      }
+      if (blob.size > maxImageBytes) {
+        setError(`Captured photos must be ${formatMb(maxImageBytes)} or smaller.`);
+        return;
+      }
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setSelectedFile(new File([blob], `campus-moment-${Date.now()}.jpg`, { type: "image/jpeg" }));
+      setPreviewUrl(URL.createObjectURL(blob));
+      setMediaKind("image");
+      setDurationSec(null);
+      stopCamera();
+    }, "image/jpeg", 0.86);
+  };
+
+  const finishVideoRecording = () => {
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") recorder.stop();
+    setIsRecording(false);
+  };
+
+  const recordVideo = () => {
+    if (isRecording) {
+      finishVideoRecording();
+      return;
+    }
+    const stream = cameraStreamRef.current;
+    if (!stream || typeof MediaRecorder === "undefined") {
+      setError("Video recording is unavailable in this browser. You can still capture a photo.");
+      return;
+    }
+    const mimeType = [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4",
+      "video/webm;codecs=vp8,opus",
+      "video/webm",
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      setError("This browser cannot record a supported video format. You can still capture a photo.");
+      return;
+    }
+    recordingChunksRef.current = [];
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream, { mimeType });
+    } catch {
+      setError("Could not start video recording. You can still capture a photo.");
+      return;
+    }
+    recorderRef.current = recorder;
+    recorder.ondataavailable = (event) => {
+      if (event.data?.size) recordingChunksRef.current.push(event.data);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || mimeType });
+      const duration = Math.max(1, Math.round((Date.now() - recorder.startedAt) / 1000));
+      if (blob.size > maxVideoBytes) {
+        setError(`Recorded videos must be ${formatMb(maxVideoBytes)} or smaller. Try a shorter clip.`);
+      } else if (blob.size) {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+        setSelectedFile(new File([blob], `campus-moment-${Date.now()}.${ext}`, { type: blob.type }));
+        setPreviewUrl(URL.createObjectURL(blob));
+        setMediaKind("video");
+        setDurationSec(duration);
+      } else {
+        setError("No video was recorded. Try again.");
+      }
+      stopCamera();
+    };
+    recorder.startedAt = Date.now();
+    recorder.start(250);
+    setIsRecording(true);
+    recordingTimerRef.current = setTimeout(finishVideoRecording, maxVideoDurationSec * 1000);
+  };
+
   const handlePublish = async (event) => {
     event.preventDefault();
     if (!selectedFile) {
@@ -199,7 +340,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
     >
       <div className="story-creator-card" onClick={(e) => e.stopPropagation()}>
         <div className="story-creator-head">
-          <h3 id="story-creator-title">Add to your story</h3>
+          <h3 id="story-creator-title">{title}</h3>
           <button
             type="button"
             className="story-icon-btn"
@@ -220,19 +361,32 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
             onChange={handleFileChange}
           />
 
-          {!previewUrl ? (
-            <button
-              type="button"
-              className="story-dropzone"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <span className="story-dropzone-plus">+</span>
-              <span className="story-dropzone-title">Choose a photo or short video</span>
-              <span className="story-dropzone-meta">
-                Images up to {formatMb(maxImageBytes)} • Videos up to {formatMb(maxVideoBytes)} &amp;{" "}
-                {maxVideoDurationSec}s • Disappears in 24 hours
-              </span>
-            </button>
+          {cameraActive ? (
+            <div className="story-camera-box">
+              <video ref={cameraVideoRef} className="story-preview-media" autoPlay playsInline muted />
+              <div className="story-camera-actions">
+                <button type="button" className="story-btn-primary" disabled={submitting || isRecording} onClick={capturePhoto}>Take photo</button>
+                <button type="button" className={isRecording ? "story-btn-recording" : "story-btn-secondary"} disabled={submitting} onClick={recordVideo}>{isRecording ? "Stop recording" : "Record video"}</button>
+                <button type="button" className="story-remove-media-btn" disabled={submitting} onClick={stopCamera}>Cancel camera</button>
+              </div>
+              {isRecording && <span className="story-camera-recording-indicator">Recording · stops after {maxVideoDurationSec}s</span>}
+            </div>
+          ) : !previewUrl ? (
+            <>
+              <button
+                type="button"
+                className="story-dropzone"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <span className="story-dropzone-plus">+</span>
+                <span className="story-dropzone-title">Choose a photo or short video</span>
+                <span className="story-dropzone-meta">
+                  Images up to {formatMb(maxImageBytes)} • Videos up to {formatMb(maxVideoBytes)} &amp;{" "}
+                  {maxVideoDurationSec}s • Disappears in 24 hours
+                </span>
+              </button>
+              <button type="button" className="story-camera-launch" disabled={submitting} onClick={openCamera}>Use live camera</button>
+            </>
           ) : (
             <div className="story-preview-box">
               {mediaKind === "video" ? (
@@ -265,6 +419,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
                 >
                   Change media
                 </button>
+                <button type="button" className="story-remove-media-btn" disabled={submitting} onClick={openCamera}>Use camera</button>
               </div>
             </div>
           )}
@@ -306,7 +461,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished }) {
               className="story-btn-primary"
               disabled={submitting || !selectedFile}
             >
-              {submitting ? "Publishing..." : "Share story"}
+              {submitting ? "Publishing..." : submitLabel}
             </button>
           </div>
         </form>

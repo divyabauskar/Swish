@@ -125,6 +125,22 @@
   max-width: 1180px;
 }
 
+.sw-main-inner--edge {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sw-main-inner--edge > .sw-center-col {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .sw-content-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -413,3 +429,5 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sw-main-inner.sw-main-inner--edge{padding:0}

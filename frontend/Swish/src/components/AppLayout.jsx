@@ -335,7 +335,9 @@ export default function AppLayout({
 
         <div
           className={`sw-main-inner ${
-            variant === 'full'
+            variant === 'edge'
+              ? 'sw-main-inner--edge'
+              : variant === 'full'
               ? 'sw-main-inner--full'
               : !rightSidebar
               ? 'sw-main-inner--single'

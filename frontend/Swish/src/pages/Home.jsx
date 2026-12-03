@@ -848,6 +848,11 @@ function Home() {
         <p className="feed-campus-meta">{campusHeaderMeta}</p>
       </div>
 
+      <nav className="feed-filter-row" aria-label="Campus feed view">
+        <Link to="/home" className="feed-filter-pill active" aria-current="page">All posts</Link>
+        <Link to="/campus-life" className="feed-filter-pill">Campus Life</Link>
+      </nav>
+
       {/* Campus Stories */}
       <div className="stories-row" aria-label="Campus stories">
         <div className="story story-add">
