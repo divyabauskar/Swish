@@ -44,7 +44,7 @@ function formatMb(bytes) {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
 }
 
-function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add to your story', submitLabel = 'Share story' }) {
+function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add to your story', submitLabel = 'Share story', hideCaption = false, surface = 'stories' }) {
   const maxImageBytes = config?.maxImageBytes || 5 * 1024 * 1024;
   const maxVideoBytes = config?.maxVideoBytes || 25 * 1024 * 1024;
   const maxVideoDurationSec = config?.maxVideoDurationSec || 30;
@@ -304,11 +304,14 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add 
     try {
       const formData = new FormData();
       formData.append("media", selectedFile);
-      if (caption.trim()) {
+      if (!hideCaption && caption.trim()) {
         formData.append("caption", caption.trim());
       }
       if (mediaKind === "video" && durationSec) {
         formData.append("durationSec", String(durationSec));
+      }
+      if (surface === 'campus-life') {
+        formData.append('surface', surface);
       }
 
       const res = await axios.post(`${API_BASE_URL}/stories`, formData, {
@@ -338,7 +341,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add 
         if (!submitting) onClose();
       }}
     >
-      <div className="story-creator-card" onClick={(e) => e.stopPropagation()}>
+      <div className={`story-creator-card ${hideCaption ? 'story-creator-card--no-caption' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="story-creator-head">
           <h3 id="story-creator-title">{title}</h3>
           <button
@@ -424,7 +427,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add 
             </div>
           )}
 
-          <div className="story-caption-field">
+          {!hideCaption && <div className="story-caption-field">
             <label htmlFor="story-caption-input">
               <span>Caption (optional)</span>
               <span>
@@ -439,7 +442,7 @@ function StoryCreatorModal({ isOpen, config, onClose, onPublished, title = 'Add 
               disabled={submitting}
               onChange={(e) => setCaption(e.target.value)}
             />
-          </div>
+          </div>}
 
           {error && (
             <div className="story-creator-error" role="alert">

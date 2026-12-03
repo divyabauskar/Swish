@@ -4,7 +4,7 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: var(--sw-bg-main, #FAF8F3);
+  background: transparent;
   position: relative;
   overflow: hidden;
   font-family: var(--sw-font-sans);

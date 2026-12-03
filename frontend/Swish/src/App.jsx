@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense, useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Component, lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_BASE_URL } from './config/api';
+import { ThemeProvider } from './contexts/ThemeContext';
 
 const Landing = lazy(() => import('./pages/Landing'));
 const Signup = lazy(() => import('./pages/Signup'));
@@ -63,36 +64,54 @@ class RouteErrorBoundary extends Component {
   }
 }
 
+function AppContent() {
+  const navigate = useNavigate();
+
+  const startLogin = useCallback(() => {
+    navigate('/login', { state: { fromLanding: true } });
+  }, [navigate]);
+
+  return (
+    <>
+      <div className="sw-app-foreground">
+        <RouteErrorBoundary>
+          <Suspense fallback={<div className="route-loading" role="status" aria-live="polite">Loading Swish…</div>}>
+            <Routes>
+              <Route path="/" element={<Landing onEnterLogin={startLogin} />} />
+              <Route path="/signup" element={<Signup />} />
+              <Route path="/login" element={<Login />} />
+              <Route element={<RequireAuth />}>
+                <Route path="/admin-dashboard" element={<Admin />} />
+                <Route path="/admin-posts" element={<AdminPosts />} />
+                <Route path="/home" element={<Home />} />
+                <Route path="/explore" element={<Explore />} />
+                <Route path="/search" element={<Search />} />
+                <Route path="/profile" element={<Profile />} />
+                <Route path="/profile/:userId" element={<Profile />} />
+                <Route path="/create" element={<Post />} />
+                <Route path="/my-posts" element={<MyPosts />} />
+                <Route path="/campus-connect" element={<CampusConnect />} />
+                <Route path="/confessions" element={<Confessions />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/events" element={<Events />} />
+                <Route path="/calendar" element={<Calendar />} />
+                <Route path="/campus-life" element={<CampusLife />} />
+              </Route>
+            </Routes>
+          </Suspense>
+        </RouteErrorBoundary>
+      </div>
+    </>
+  );
+}
+
 function App() {
   return (
-    <BrowserRouter>
-      <RouteErrorBoundary>
-        <Suspense fallback={<div className="route-loading" role="status" aria-live="polite">Loading Swish…</div>}>
-        <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/signup" element={<Signup />} />
-          <Route path="/login" element={<Login />} />
-          <Route element={<RequireAuth />}>
-            <Route path="/admin-dashboard" element={<Admin />} />
-            <Route path="/admin-posts" element={<AdminPosts />} />
-            <Route path="/home" element={<Home />} />
-            <Route path="/explore" element={<Explore />} />
-            <Route path="/search" element={<Search />} />
-            <Route path="/profile" element={<Profile />} />
-            <Route path="/profile/:userId" element={<Profile />} />
-            <Route path="/create" element={<Post />} />
-            <Route path="/my-posts" element={<MyPosts />} />
-            <Route path="/campus-connect" element={<CampusConnect />} />
-            <Route path="/confessions" element={<Confessions />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/events" element={<Events />} />
-            <Route path="/calendar" element={<Calendar />} />
-            <Route path="/campus-life" element={<CampusLife />} />
-          </Route>
-        </Routes>
-        </Suspense>
-      </RouteErrorBoundary>
-    </BrowserRouter>
+    <ThemeProvider>
+      <BrowserRouter>
+        <AppContent />
+      </BrowserRouter>
+    </ThemeProvider>
   );
 }
 

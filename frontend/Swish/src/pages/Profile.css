@@ -144,14 +144,14 @@
   height: 84px;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid #FFB347;
+  border: 3px solid #B7A4E6;
 }
 
 .photo-preview-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #FF5C7A, #FFB347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #fff;
   font-family: 'Fraunces', serif;
   font-weight: 700;
@@ -161,7 +161,7 @@
 .photo-upload-btn {
   font-size: 12.5px;
   font-weight: 700;
-  color: #FF5C7A;
+  color: #8164C5;
   cursor: pointer;
   padding: 6px 14px;
   border: 1.5px solid #FFD6C4;
@@ -190,7 +190,7 @@
 .modal-content input:focus,
 .modal-content select:focus,
 .modal-content textarea:focus {
-  border-color: #FF5C7A;
+  border-color: #8164C5;
   box-shadow: 0 0 0 4px rgba(255, 92, 122, 0.14);
   background: #fff;
 }
@@ -237,7 +237,7 @@
 }
 
 .modal-actions button[type="button"]:hover {
-  background: #FDF6EC;
+  background: #FAF8FF;
 }
 
 @media (max-width: 480px) {
@@ -335,7 +335,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #FF5C7A, #FFB347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #fff;
   font-family: 'Fraunces', serif;
   font-weight: 700;
@@ -496,7 +496,7 @@
   border: none;
   font-size: 14px;
   font-weight: 700;
-  color: #FF5C7A;
+  color: #8164C5;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -605,7 +605,7 @@
 .btn-profile-requested {
   flex: 1;
   padding: 12px;
-  border: 1.5px solid #FFB347;
+  border: 1.5px solid #B7A4E6;
   border-radius: 10px;
   background: #FFF8F0;
   color: #C07020;
@@ -633,8 +633,8 @@
 }
 
 .btn-profile-following:hover {
-  background: #FDF1F1;
-  border-color: #FF8899;
+  background: #F2EEFB;
+  border-color: #A88FE0;
   color: #D32F2F;
 }
 
@@ -683,7 +683,7 @@
 
 .posts-grid-icon {
   font-size: 14px;
-  color: #FF5C7A;
+  color: #8164C5;
 }
 
 .profile-posts-grid {
@@ -836,7 +836,7 @@
 }
 
 .profile-card .profile-menu-dots:hover {
-  background: #FDF6EC;
+  background: #FAF8FF;
   box-shadow: none;
   transform: none;
 }
@@ -869,7 +869,7 @@
 }
 
 .profile-card .profile-menu-dropdown button:hover {
-  background: #FDF6EC;
+  background: #FAF8FF;
   box-shadow: none;
   transform: none;
 }

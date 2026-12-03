@@ -1,1 +1,28 @@
 .infinite-spiral{position:relative;width:100%;height:100%;min-height:320px;overflow:hidden;isolation:isolate}.infinite-spiral__stage{position:absolute;inset:0;transform-style:preserve-3d}.infinite-spiral__item{position:absolute;top:50%;left:50%;display:block;width:var(--infinite-spiral-card-width);height:var(--infinite-spiral-card-height);overflow:hidden;border:1px solid rgba(255,255,255,.7);border-radius:var(--infinite-spiral-card-radius);background:#eee;box-shadow:0 18px 42px rgba(23,35,47,.22);transform-style:preserve-3d;backface-visibility:hidden;will-change:transform,opacity,filter;text-decoration:none}.infinite-spiral__image{position:absolute;inset:0;display:block;width:100%;height:100%;object-position:center;user-select:none}.infinite-spiral__credit{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 9px;color:#fff;font-size:11px;font-weight:700;background:linear-gradient(transparent,rgba(9,18,28,.72));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(prefers-reduced-motion:reduce){.infinite-spiral__item{transition:none}}
+
+/* React Bits inspired glass sheen and depth on the existing 3D spiral cards. */
+.infinite-spiral__item::after {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  content: "";
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(125deg, rgba(255,255,255,.3), transparent 34%, transparent 66%, rgba(168, 143, 224,.16));
+  opacity: .42;
+  transition: opacity .28s ease, background .55s ease;
+}
+.infinite-spiral__image {
+  transition: transform .55s cubic-bezier(.22,1,.36,1), filter .35s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .infinite-spiral__item:hover {
+    border-color: rgba(255,192,178,.9);
+    box-shadow: 0 25px 60px rgba(4,5,20,.48), 0 0 28px rgba(129, 100, 197,.3);
+  }
+  .infinite-spiral__item:hover::after { opacity: .9; }
+  .infinite-spiral__item:hover .infinite-spiral__image { transform: scale(1.07); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .infinite-spiral__image, .infinite-spiral__item::after { transition: none !important; }
+}

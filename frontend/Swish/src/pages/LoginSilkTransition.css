@@ -1,0 +1,132 @@
+.login-silk-transition {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  perspective: 1400px;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+
+.login-silk-transition__stage {
+  position: absolute;
+  inset: -6%;
+  transform-origin: 50% 50%;
+  transform-style: preserve-3d;
+  opacity: 0;
+  animation: login-silk-stage-in 520ms cubic-bezier(.22, 1, .36, 1) forwards;
+  transition:
+    opacity 640ms cubic-bezier(.22, 1, .36, 1),
+    transform 720ms cubic-bezier(.22, 1, .36, 1),
+    filter 600ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform, opacity, filter;
+}
+
+.login-silk-transition--exiting .login-silk-transition__stage {
+  opacity: 0;
+  filter: blur(8px);
+  transform: perspective(1400px) rotateX(-12deg) translate3d(0, -4%, 130px) scale(1.08);
+}
+
+.login-silk-transition__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.login-silk-transition__fallback {
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse 68% 58% at 32% 38%, rgba(243, 183, 205, .58), transparent 65%),
+    radial-gradient(ellipse 60% 54% at 72% 65%, rgba(129, 100, 197, .35), transparent 68%),
+    #fff5f8;
+}
+
+:root[data-theme="dark"] .login-silk-transition__fallback {
+  background:
+    radial-gradient(ellipse 68% 58% at 32% 38%, rgba(159, 69, 110, .42), transparent 65%),
+    radial-gradient(ellipse 60% 54% at 72% 65%, rgba(105, 81, 143, .36), transparent 68%),
+    #141128;
+}
+
+.login-silk-transition__brand {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 34px;
+  border-radius: 999px;
+  transform-style: preserve-3d;
+  will-change: transform, opacity, filter;
+  animation: login-silk-brand-fly 680ms cubic-bezier(.22, 1, .36, 1) both;
+  transition:
+    transform 600ms cubic-bezier(.22, 1, .36, 1),
+    opacity 460ms cubic-bezier(.22, 1, .36, 1),
+    filter 460ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.login-silk-transition__brand-title {
+  font-family: var(--sw-font-serif, Georgia, serif);
+  font-size: var(--brand-target-size, 72px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.055em;
+  color: #392736;
+  text-shadow: 0 14px 36px rgba(118, 86, 184, .22);
+}
+
+.login-silk-transition__brand-title span {
+  color: #7656B8;
+}
+
+:root[data-theme="dark"] .login-silk-transition__brand-title {
+  color: #f7edf3;
+  text-shadow: 0 14px 36px rgba(167, 91, 219, .32);
+}
+
+:root[data-theme="dark"] .login-silk-transition__brand-title span {
+  color: #f2a1ba;
+}
+
+.login-silk-transition--exiting .login-silk-transition__brand {
+  opacity: 0;
+  filter: blur(8px);
+  transform: translate3d(0, 0, 150px) rotateX(6deg) scale(1.24);
+}
+
+@keyframes login-silk-stage-in {
+  from {
+    opacity: 0;
+    transform: perspective(1400px) rotateX(14deg) translate3d(0, 5%, -140px) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1400px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes login-silk-brand-fly {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--brand-start-x, -420px), var(--brand-start-y, -280px), -30px) rotateY(-12deg) rotateX(8deg) scale(var(--brand-start-scale, 0.3));
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(calc(var(--brand-start-x, -420px) * 0.14), calc(var(--brand-start-y, -280px) * 0.08), 70px) rotateY(4deg) rotateX(-3deg) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 40px) rotateY(0deg) rotateX(0deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-silk-transition__stage,
+  .login-silk-transition__brand {
+    animation: none;
+    transition: none;
+  }
+}

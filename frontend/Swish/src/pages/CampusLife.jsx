@@ -24,7 +24,7 @@ export default function CampusLife() {
     setError('');
     try {
       const [{ data: stories }, { data: me }] = await Promise.all([
-        axios.get(`${API_BASE_URL}/stories`, { withCredentials: true }),
+        axios.get(`${API_BASE_URL}/stories?surface=campus-life`, { withCredentials: true }),
         axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
       ]);
       setProfile(me);
@@ -80,7 +80,7 @@ export default function CampusLife() {
 
       </section>
 
-      <StoryCreatorModal isOpen={storyOpen} config={storyConfig} title="Add a campus moment" submitLabel="Share moment" onClose={() => setStoryOpen(false)} onPublished={() => { setStoryOpen(false); setToast('Your campus moment is live for 24 hours.'); loadCampusMoments(); }} />
+      <StoryCreatorModal isOpen={storyOpen} config={storyConfig} title="Add a campus moment" submitLabel="Share moment" hideCaption surface="campus-life" onClose={() => setStoryOpen(false)} onPublished={() => { setStoryOpen(false); setToast('Your campus moment is live for 24 hours.'); loadCampusMoments(); }} />
       {toast && <div className="campus-life-toast" role="status">{toast}</div>}
     </AppLayout>
   );

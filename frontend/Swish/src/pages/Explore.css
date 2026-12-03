@@ -82,7 +82,7 @@
   width: 58px;
   height: 58px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #FFB347, #FF5C7A);
+  background: linear-gradient(135deg, #B7A4E6, #8164C5);
   color: #FFFFFF;
   display: flex;
   align-items: center;
@@ -108,7 +108,7 @@
 }
 
 .explore-profile-name:hover {
-  color: #FF5C7A;
+  color: #8164C5;
 }
 
 .explore-profile-dept {
@@ -134,7 +134,7 @@
   padding: 6px 12px;
   border-radius: 8px;
   border: none;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
+  background: linear-gradient(120deg, #8164C5, #B7A4E6);
   color: #241E30;
   font-size: 12px;
   font-weight: 700;
@@ -151,7 +151,7 @@
   width: 100%;
   padding: 6px 12px;
   border-radius: 8px;
-  border: 1px solid #FFB347;
+  border: 1px solid #B7A4E6;
   background: #FFF8F0;
   color: #C07020;
   font-size: 12px;
@@ -172,9 +172,9 @@
 }
 
 .btn-explore-following:hover {
-  background: #FDF1F1;
+  background: #F2EEFB;
   color: #D32F2F;
-  border-color: #FF8899;
+  border-color: #A88FE0;
 }
 
 .btn-explore-follow-back {
@@ -182,7 +182,7 @@
   padding: 6px 12px;
   border-radius: 8px;
   border: none;
-  background: linear-gradient(120deg, #8A4FFF, #FF5C7A);
+  background: linear-gradient(120deg, #8A4FFF, #8164C5);
   color: #FFFFFF;
   font-size: 12px;
   font-weight: 700;
@@ -194,6 +194,15 @@
   opacity: 0.92;
   transform: scale(1.02);
 }
+
+.explore-profile-card {
+  background: #cbd5e1;
+  border-color: #aebdce;
+}
+
+.explore-profile-card .explore-profile-name { color: #202a3b; }
+.explore-profile-card .explore-profile-dept,
+.explore-profile-card .explore-profile-stats { color: #4c5b70; }
 
 /* Post Trend Badges */
 .post-trend-badge {

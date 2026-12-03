@@ -174,6 +174,10 @@ function createStoriesRouter(deps) {
       const storyViewCollec = getStoryViewCollec();
       const storyLikeCollec = getStoryLikeCollec ? getStoryLikeCollec() : null;
       const storyCommentCollec = getStoryCommentCollec ? getStoryCommentCollec() : null;
+      const surface = req.query.surface === "campus-life" ? "campus-life" : "stories";
+      const activeStoryFilter = surface === "campus-life"
+        ? { expiresAt: { $gt: now }, surface: "campus-life" }
+        : { expiresAt: { $gt: now }, surface: { $ne: "campus-life" } };
 
       const [viewerUser, blockedSet, acceptedFollows, activeStories] = await Promise.all([
         userCollec.findOne(
@@ -202,7 +206,7 @@ function createStoriesRouter(deps) {
           )
           .toArray(),
         storyCollec
-          .find({ expiresAt: { $gt: now } })
+          .find(activeStoryFilter)
           .sort({ createdAt: 1 })
           .toArray(),
       ]);
@@ -788,6 +792,7 @@ function createStoriesRouter(deps) {
         fileSize: saved.fileSize,
         durationSec,
         caption,
+        surface: req.body?.surface === "campus-life" ? "campus-life" : "stories",
         createdAt,
         expiresAt,
       };

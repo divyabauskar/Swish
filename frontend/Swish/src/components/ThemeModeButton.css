@@ -1,0 +1,31 @@
+.sw-public-theme-toggle {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(132, 108, 189, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 8px 22px rgba(67, 55, 99, 0.1);
+  color: #65538B;
+  font-size: 21px;
+  cursor: pointer;
+  transition: transform 180ms ease, box-shadow 180ms ease, color 180ms ease;
+}
+
+.sw-public-theme-toggle:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(67, 55, 99, 0.16);
+  color: #795DBD;
+}
+
+:root[data-theme="dark"] .sw-public-theme-toggle {
+  border-color: #4a3654;
+  background: rgba(24, 22, 48, 0.88);
+  color: #ffc0d3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-public-theme-toggle { transition: none; }
+}

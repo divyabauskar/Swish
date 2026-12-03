@@ -4,7 +4,7 @@
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
-  background: var(--sw-bg-main);
+  background: transparent;
   color: var(--sw-text-primary);
   font-family: var(--sw-font-sans);
 }
@@ -24,7 +24,8 @@
   top: 0;
   z-index: 30;
   padding: max(12px, env(safe-area-inset-top)) 16px 12px;
-  background: var(--sw-bg-sidebar);
+  background: color-mix(in srgb, var(--sw-bg-sidebar) 72%, transparent);
+  backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--sw-border);
 }
 
@@ -169,7 +170,8 @@
   display: flex;
   align-items: center;
   justify-content: space-around;
-  background: var(--sw-bg-sidebar);
+  background: color-mix(in srgb, var(--sw-bg-sidebar) 78%, transparent);
+  backdrop-filter: blur(18px);
   border-top: 1px solid var(--sw-border);
   padding: 8px 6px calc(10px + env(safe-area-inset-bottom));
 }
@@ -229,7 +231,8 @@
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    background: var(--sw-bg-sidebar);
+    background: color-mix(in srgb, var(--sw-bg-sidebar) 68%, transparent);
+    backdrop-filter: blur(18px);
     border-right: 1px solid var(--sw-border);
     padding: 22px 16px 18px;
     overflow-y: auto;
@@ -366,6 +369,52 @@
   padding: 6px 4px;
   border-top: 1px solid var(--sw-border);
 }
+
+.sw-theme-toggle {
+  width: 100%;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 7px 11px;
+  border: 1px solid var(--sw-border);
+  border-radius: var(--sw-radius-md);
+  background: var(--sw-bg-card);
+  color: var(--sw-text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+
+.sw-theme-toggle > span:first-child {
+  width: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--sw-navy);
+  font-size: 17px;
+}
+
+.sw-theme-toggle:hover {
+  transform: translateY(-1px);
+  background: var(--sw-bg-subtle);
+  border-color: var(--sw-navy);
+  color: var(--sw-text-primary);
+}
+
+.sw-theme-toggle--compact {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.sw-theme-toggle--compact > span:first-child { width: auto; }
 
 .sw-sidebar-role-links {
   display: flex;

@@ -224,7 +224,7 @@
   height: 34px;
   border-radius: 50%;
   border: 1px solid #e6dccb;
-  background: #fdf6ec;
+  background: #FAF8FF;
   color: #241e30;
   font-size: 16px;
   display: inline-flex;
@@ -245,7 +245,7 @@
   gap: 8px;
   border: 2px dashed #d8cdbe;
   border-radius: 18px;
-  background: #fdf6ec;
+  background: #FAF8FF;
   padding: 34px 20px;
   text-align: center;
   cursor: pointer;
@@ -253,7 +253,7 @@
 }
 
 .story-dropzone:hover {
-  border-color: #ff5c7a;
+  border-color: #8164C5;
   background: #faf0e3;
 }
 
@@ -261,7 +261,7 @@
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #ff5c7a, #ffb347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #ffffff;
   font-size: 24px;
   display: flex;
@@ -349,7 +349,7 @@
   box-sizing: border-box;
   border: 1px solid #e4d9c9;
   border-radius: 14px;
-  background: #fdf6ec;
+  background: #FAF8FF;
   padding: 10px 12px;
   font-family: inherit;
   font-size: 14px;
@@ -362,8 +362,8 @@
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: #fff0f2;
-  border: 1px solid #ffc7d0;
+  background: #F1ECFA;
+  border: 1px solid #DED5F2;
   color: #b52440;
   font-size: 13px;
   font-weight: 500;
@@ -378,7 +378,7 @@
 
 .story-btn-secondary {
   border: 1px solid #dfd3c2;
-  background: #fdf6ec;
+  background: #FAF8FF;
   color: #241e30;
   border-radius: 999px;
   padding: 10px 18px;
@@ -388,9 +388,9 @@
 }
 
 .story-btn-primary {
-  border: none;
-  background: linear-gradient(135deg, #ff5c7a, #ffb347);
-  color: #ffffff;
+  border: 1px solid #8164C5;
+  background: #11152F;
+  color: #A88FE0;
   border-radius: 999px;
   padding: 10px 20px;
   font-size: 14px;
@@ -528,7 +528,7 @@
   padding: 2px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
-  color: #fdf6ec;
+  color: #FAF8FF;
 }
 
 .story-viewer-time {
@@ -588,7 +588,7 @@
 .story-viewer-fallback {
   padding: 28px;
   text-align: center;
-  color: #fdf6ec;
+  color: #FAF8FF;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -708,7 +708,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
-  color: #fdf6ec;
+  color: #FAF8FF;
 }
 
 /* ---------- Delete Confirm & Viewers Drawer ---------- */
@@ -796,7 +796,7 @@
   width: 17px;
   height: 17px;
   border-radius: 50%;
-  background: #ff1f6d;
+  background: #8164C5;
   color: #ffffff;
   border: 2px solid #fffdf9;
   display: flex;
@@ -928,7 +928,7 @@
   border: none;
   border-radius: 999px;
   padding: 6px 12px;
-  background: linear-gradient(135deg, #ff5c7a, #ffb347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 700;
@@ -962,7 +962,7 @@
 }
 
 .story-action-icon-btn--liked {
-  color: #ff477e;
+  color: #8164C5;
   background: rgba(255, 71, 126, 0.18);
 }
 
@@ -1044,7 +1044,7 @@
 }
 
 .story-comment-mention {
-  color: #ff477e;
+  color: #8164C5;
   font-weight: 600;
 }
 
@@ -1060,7 +1060,7 @@
 
 .story-comment-delete-btn:hover {
   color: #d9384a;
-  background: #fff0f2;
+  background: #F1ECFA;
 }
 
 .story-quick-emojis {
@@ -1073,7 +1073,7 @@
 
 .story-emoji-btn {
   border: none;
-  background: #fdf6ec;
+  background: #FAF8FF;
   border-radius: 50%;
   width: 34px;
   height: 34px;
@@ -1096,7 +1096,7 @@
   gap: 4px;
   max-height: 140px;
   overflow-y: auto;
-  background: #fdf6ec;
+  background: #FAF8FF;
   border: 1px solid #eadfce;
   border-radius: 12px;
   padding: 6px;
@@ -1128,7 +1128,7 @@
   border: 1.5px solid #e4d9c9;
   border-radius: 999px;
   padding: 5px 6px 5px 14px;
-  background: #fdf6ec;
+  background: #FAF8FF;
 }
 
 .story-sheet-composer input {
@@ -1145,7 +1145,7 @@
 .story-archive-banner {
   font-size: 12px;
   color: #6b5f77;
-  background: #fdf6ec;
+  background: #FAF8FF;
   border: 1px solid #eadfce;
   border-radius: 10px;
   padding: 8px 10px;
@@ -1258,7 +1258,7 @@
   padding: 10px;
   box-sizing: border-box;
   background: linear-gradient(135deg, #2d1b4e, #4b2b68);
-  color: #fdf6ec;
+  color: #FAF8FF;
   font-size: 11.5px;
   text-align: center;
 }
@@ -1289,7 +1289,7 @@
   border: none;
   border-radius: 999px;
   padding: 5px 12px;
-  background: linear-gradient(135deg, #ff5c7a, #ffb347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;
@@ -1304,3 +1304,5 @@
 
 
 .story-camera-launch{width:100%;margin-top:10px;padding:11px 16px;border:1px solid #e1d5c5;border-radius:12px;background:#fff;color:#403348;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.story-camera-launch:hover{border-color:#ff9a67;background:#fffaf4}.story-camera-box{width:100%;max-height:390px;aspect-ratio:9/14;display:flex;flex-direction:column;overflow:hidden;border-radius:18px;background:#171221}.story-camera-box>.story-preview-media{flex:1;min-height:0;object-fit:cover}.story-camera-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:7px;padding:10px;background:#211a2b}.story-camera-actions .story-btn-primary,.story-camera-actions .story-btn-secondary{padding:8px 13px;font-size:12px}.story-btn-recording{border:0;border-radius:999px;padding:8px 13px;background:#d83c54;color:white;font-size:12px;font-weight:700;cursor:pointer}.story-camera-recording-indicator{align-self:center;padding:0 0 9px;color:#fff;font-size:11px;font-weight:700;background:#211a2b}.story-camera-launch:disabled{opacity:.55;cursor:not-allowed}
+
+.story-creator-card--no-caption .story-caption-field{display:none!important}

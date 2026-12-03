@@ -72,8 +72,8 @@ export default function PostCard({
     const y = e.clientY - rect.top;
     const px = x / rect.width;
     const py = y / rect.height;
-    const rotateY = ((px - 0.5) * 2.4).toFixed(2);
-    const rotateX = ((0.5 - py) * 2.0).toFixed(2);
+    const rotateY = ((px - 0.5) * 5.2).toFixed(2);
+    const rotateX = ((0.5 - py) * 4.4).toFixed(2);
 
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {

@@ -70,7 +70,7 @@
 .save-sheet-link-btn {
   border: 0;
   background: none;
-  color: #FF5C7A;
+  color: #8164C5;
   font-family: inherit;
   font-size: 14px;
   font-weight: 700;
@@ -103,7 +103,7 @@
   margin: 10px 18px 0;
   padding: 9px 12px;
   border-radius: 10px;
-  background: #FFF0F2;
+  background: #F1ECFA;
   color: #C4294D;
   font-size: 13px;
   font-weight: 600;
@@ -157,7 +157,7 @@
   border-radius: 12px;
   overflow: hidden;
   flex-shrink: 0;
-  background: linear-gradient(135deg, #FFB347, #FF5C7A);
+  background: linear-gradient(135deg, #B7A4E6, #8164C5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -248,7 +248,7 @@
   height: 76px;
   border-radius: 16px;
   overflow: hidden;
-  background: linear-gradient(135deg, #FFB347, #FF5C7A);
+  background: linear-gradient(135deg, #B7A4E6, #8164C5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -280,7 +280,7 @@
 }
 
 .save-sheet-input:focus {
-  border-color: #FF5C7A;
+  border-color: #8164C5;
 }
 
 .save-sheet-create-actions {
@@ -334,7 +334,7 @@
   border: 0;
   border-radius: 12px;
   padding: 11px 14px;
-  background: #FFF0F2;
+  background: #F1ECFA;
   color: #C4294D;
   font-family: inherit;
   font-size: 13.5px;

@@ -55,7 +55,7 @@ export default function CampusPulseModal({ digest, isOpen, onClose }) {
           x: Math.random() * width,
           y: Math.random() * height * 0.4,
           r: Math.random() * 4 + 2,
-          color: ["#F59E0B", "#6366F1", "#EC4899", "#10B981", "#3B82F6"][
+          color: ["#F59E0B", "#6366F1", "#8B72D6", "#10B981", "#3B82F6"][
             Math.floor(Math.random() * 5)
           ],
           vx: (Math.random() - 0.5) * 2,

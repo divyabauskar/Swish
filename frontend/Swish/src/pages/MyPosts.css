@@ -1,6 +1,6 @@
 .myposts-container {
   min-height: 100vh;
-  background: #FDF6EC;
+  background: #FAF8FF;
   font-family: 'Manrope', sans-serif;
   padding: 20px 20px 60px;
   display: flex;
@@ -22,7 +22,7 @@
   border: none;
   font-size: 15px;
   font-weight: 700;
-  color: #FF5C7A;
+  color: #8164C5;
   cursor: pointer;
   padding: 6px 10px;
 }
@@ -77,7 +77,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #FF5C7A, #FFB347);
+  background: linear-gradient(135deg, #8164C5, #B7A4E6);
   color: #fff;
   font-family: 'Fraunces', serif;
   font-weight: 700;
@@ -145,7 +145,7 @@
 }
 
 .ig-poll {
-  background: #FDF6EC;
+  background: #FAF8FF;
   border-radius: 10px;
   padding: 12px;
   margin-bottom: 8px;
@@ -167,7 +167,7 @@
   padding: 5px 14px;
   border-radius: 20px;
   background: #FFF1EB;
-  color: #FF5C7A;
+  color: #8164C5;
   font-size: 11.5px;
   font-weight: 700;
 }
@@ -182,7 +182,7 @@
 
 /* ---------- WhatsApp-style Poll ---------- */
 .wa-poll {
-  background: #FDF6EC;
+  background: #FAF8FF;
   border: 1px solid #F0E6D8;
   border-radius: 14px;
   padding: 14px;
@@ -215,7 +215,7 @@
 }
 
 .wa-poll-option:hover {
-  border-color: #FFB347;
+  border-color: #B7A4E6;
 }
 
 .wa-poll-voted {
@@ -293,7 +293,7 @@
   padding: 8px 16px;
   margin-bottom: 10px;
   background: #FFF1EB;
-  color: #FF5C7A;
+  color: #8164C5;
   border-radius: 20px;
   font-size: 12.5px;
   font-weight: 700;
@@ -340,7 +340,7 @@
 }
 
 .ig-like-btn.liked {
-  color: #FF5C7A;
+  color: #8164C5;
 }
 
 .ig-likes-count {
@@ -408,7 +408,7 @@
 .ig-comment-post-btn {
   background: none;
   border: none;
-  color: #FF5C7A;
+  color: #8164C5;
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
@@ -433,7 +433,7 @@
 }
 
 .ig-comment-delete:hover {
-  color: #FF5C7A;
+  color: #8164C5;
 }
 
 /* ---------- Admin Posts page ---------- */
@@ -451,7 +451,7 @@
 }
 
 .btn-suspend {
-  background: #FF5C7A;
+  background: #8164C5;
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -581,7 +581,7 @@
 }
 
 .warning-modal textarea:focus {
-  border-color: #FF5C7A;
+  border-color: #8164C5;
   box-shadow: 0 0 0 4px rgba(255, 92, 122, 0.14);
   background: #fff;
 }

@@ -125,9 +125,9 @@
   justify-content: center;
   gap: 7px;
   padding: 9px 15px;
-  border: 1px solid var(--sw-badge-soft-border, #F4CDC5);
+  border: 1px solid var(--sw-badge-soft-border, #DDD3F2);
   border-radius: var(--sw-radius-btn, 8px);
-  background: var(--sw-badge-soft-bg, #FCEDEA);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
   color: var(--sw-accent-red, #C75A49);
   font-family: var(--sw-font-sans, 'Inter', sans-serif);
   font-size: 13px;
@@ -139,7 +139,7 @@
 }
 
 .admin-dashboard .admin-logout-btn:hover {
-  background: #F9DDD7;
+  background: #E8E0F5;
   border-color: #EBB8AE;
   transform: none;
 }
@@ -194,8 +194,8 @@
 }
 
 .admin-stat-badge--alert {
-  background: var(--sw-badge-soft-bg, #FCEDEA);
-  border-color: var(--sw-badge-soft-border, #F4CDC5);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
+  border-color: var(--sw-badge-soft-border, #DDD3F2);
   color: var(--sw-accent-red, #C75A49);
 }
 
@@ -376,13 +376,13 @@
 }
 
 .admin-dashboard .btn-suspend {
-  background: var(--sw-badge-soft-bg, #FCEDEA);
-  border-color: var(--sw-badge-soft-border, #F4CDC5);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
+  border-color: var(--sw-badge-soft-border, #DDD3F2);
   color: var(--sw-accent-red, #C75A49);
 }
 
 .admin-dashboard .btn-suspend:hover:not(:disabled) {
-  background: #F9DDD7;
+  background: #E8E0F5;
   border-color: #EBB8AE;
 }
 
@@ -412,8 +412,8 @@
 
 .admin-dashboard .status-suspended,
 .admin-dashboard .status-banned {
-  background: var(--sw-badge-soft-bg, #FCEDEA);
-  border: 1px solid var(--sw-badge-soft-border, #F4CDC5);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
+  border: 1px solid var(--sw-badge-soft-border, #DDD3F2);
   color: var(--sw-accent-red, #C75A49);
 }
 
@@ -644,8 +644,8 @@
   margin-top: 3px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--sw-badge-soft-bg, #FCEDEA);
-  border: 1px solid var(--sw-badge-soft-border, #F4CDC5);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
+  border: 1px solid var(--sw-badge-soft-border, #DDD3F2);
   color: var(--sw-accent-red, #C75A49);
   font-size: 10px;
   font-weight: 700;
@@ -665,8 +665,8 @@
 }
 
 .report-count-pill.report-count-high {
-  background: var(--sw-badge-soft-bg, #FCEDEA);
-  border-color: var(--sw-badge-soft-border, #F4CDC5);
+  background: var(--sw-badge-soft-bg, #F1ECFA);
+  border-color: var(--sw-badge-soft-border, #DDD3F2);
   color: var(--sw-accent-red, #C75A49);
 }
 

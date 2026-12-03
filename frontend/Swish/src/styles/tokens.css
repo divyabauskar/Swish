@@ -1,9 +1,9 @@
 :root {
   /* Core Palette — Swish APSIT Editorial Campus Theme */
-  --sw-navy: #071A36;
-  --sw-navy-hover: #0E274D;
-  --sw-navy-soft: rgba(7, 26, 54, 0.08);
-  --sw-navy-softer: rgba(7, 26, 54, 0.04);
+  --sw-navy: #8164C5;
+  --sw-navy-hover: #A88FE0;
+  --sw-navy-soft: rgba(129, 100, 197, 0.18);
+  --sw-navy-softer: rgba(129, 100, 197, 0.09);
 
   --sw-bg-main: #FAF8F3;
   --sw-bg-sidebar: #F5F2ED;
@@ -19,10 +19,10 @@
   --sw-border: #E9E5DE;
   --sw-border-strong: #DAD4CA;
 
-  --sw-accent-red: #C75A49;
-  --sw-accent-red-hover: #B14B3B;
-  --sw-badge-soft-bg: #FCEDEA;
-  --sw-badge-soft-border: #F5D5CE;
+  --sw-accent-red: #8164C5;
+  --sw-accent-red-hover: #A88FE0;
+  --sw-badge-soft-bg: #F1ECFA;
+  --sw-badge-soft-border: #DDD3F2;
 
   --sw-success: #1E6B4B;
   --sw-success-bg: #ECF7F2;

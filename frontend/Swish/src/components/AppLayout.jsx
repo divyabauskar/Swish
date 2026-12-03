@@ -4,6 +4,7 @@ import axios from 'axios';
 import { API_BASE_URL } from '../config/api';
 import NotificationModal from './NotificationModal';
 import { UserAvatar } from './ui/Primitives';
+import { useTheme } from '../contexts/ThemeContext';
 import {
   BellIcon,
   CalendarIcon,
@@ -45,6 +46,7 @@ export default function AppLayout({
   rightSidebar = null,
   profile: externalProfile = null,
   variant = 'default', // 'default' | 'full'
+  pageClassName = '',
   onRootClick,
 }) {
   const nav = useNavigate();
@@ -52,6 +54,7 @@ export default function AppLayout({
   const [hasNewEvents, setHasNewEvents] = useState(Boolean(eventsCache.value));
   const [unreadCount, setUnreadCount] = useState(unreadNotifsCache.value || 0);
   const [showNotifs, setShowNotifs] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   const activeProfile = externalProfile || cachedProfile;
 
@@ -191,9 +194,23 @@ export default function AppLayout({
   ];
 
   const isAdmin = activeProfile?.role === 'Admin';
+  const nextThemeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  const themeToggle = (compact = false) => (
+    <button
+      type="button"
+      className={`sw-theme-toggle${compact ? ' sw-theme-toggle--compact' : ''}`}
+      onClick={toggleTheme}
+      aria-label={nextThemeLabel}
+      aria-pressed={theme === 'dark'}
+      title={nextThemeLabel}
+    >
+      <span aria-hidden="true">{theme === 'dark' ? '☼' : '◐'}</span>
+      {!compact && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
+    </button>
+  );
 
   return (
-    <div className="sw-shell" onClick={onRootClick}>
+    <div className={`sw-shell ${pageClassName}`.trim()} onClick={onRootClick}>
       {/* Desktop / Tablet Sidebar */}
       <aside className="sw-sidebar" aria-label="Main navigation">
         <div className="sw-sidebar-brand" onClick={() => nav('/home')}>
@@ -284,6 +301,8 @@ export default function AppLayout({
             </button>
           </div>
 
+          {themeToggle()}
+
           <NavLink to="/profile" className="sw-sidebar-user">
             <UserAvatar
               src={activeProfile?.profilePhoto}
@@ -309,6 +328,7 @@ export default function AppLayout({
             <span className="sw-brand-pill">APSIT</span>
           </div>
           <div className="sw-mobile-actions">
+            {themeToggle(true)}
             <NavLink to="/search" className="sw-util-btn" aria-label="Search">
               <SearchIcon size={18} />
             </NavLink>

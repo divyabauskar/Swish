@@ -27,7 +27,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  color: #FF5C7A;
+  color: #8164C5;
   margin-bottom: 4px;
   display: block;
 }
@@ -79,7 +79,7 @@
 .form-input:focus,
 .form-select:focus,
 .form-textarea:focus {
-  border-color: #FF5C7A;
+  border-color: #8164C5;
   background: #FFFFFF;
   box-shadow: 0 0 0 4px rgba(255, 92, 122, 0.12);
 }
@@ -108,7 +108,7 @@
 .image-upload-box span {
   font-size: 14px;
   font-weight: 600;
-  color: #FF5C7A;
+  color: #8164C5;
   display: block;
 }
 
@@ -190,7 +190,7 @@
 .song-icon {
   position: absolute;
   left: 14px;
-  color: #FF5C7A;
+  color: #8164C5;
   font-size: 16px;
   pointer-events: none;
 }
@@ -228,7 +228,7 @@
 .remove-option-btn {
   background: transparent;
   border: none;
-  color: #FF5C7A;
+  color: #8164C5;
   cursor: pointer;
   font-weight: bold;
   padding: 0 8px;
@@ -238,7 +238,7 @@
   align-self: flex-start;
   background: transparent;
   border: 1.5px dashed #FF8F5E;
-  color: #FF5C7A;
+  color: #8164C5;
   padding: 6px 14px;
   border-radius: 8px;
   font-size: 12.5px;
@@ -257,7 +257,7 @@
   padding: 14px;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(120deg, #FF5C7A, #FFB347);
+  background: linear-gradient(120deg, #8164C5, #B7A4E6);
   color: #241E30;
   font-weight: 700;
   font-size: 15px;
@@ -311,7 +311,7 @@
   margin-right: 8px;
   border-radius: 20px;
   background: #FFF1EB;
-  color: #FF5C7A;
+  color: #8164C5;
   font-size: 12.5px;
   font-weight: 700;
 }
@@ -378,7 +378,7 @@
 }
 
 .ig-menu-dropdown button:hover {
-  background: #FDF6EC;
+  background: #FAF8FF;
 }
 
 .ig-menu-delete {
@@ -547,7 +547,7 @@
 }
 
 .event-toggle-row input {
-  accent-color: #ff5c7a;
+  accent-color: #8164C5;
 }
 
 .event-details-grid {
@@ -581,7 +581,7 @@
   font-size: 12.5px;
   font-weight: 600;
   color: #c4294d;
-  background: #fff0f2;
+  background: #F1ECFA;
   border-radius: 8px;
   padding: 8px 10px;
 }
