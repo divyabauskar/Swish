@@ -6,6 +6,7 @@ import { Badge, UserAvatar } from './Primitives';
 import { CheckCircleIcon, CommentIcon } from './Icons';
 import { formatRelativeTime } from '../../utils/timeFormat';
 import { formatLocalDate, formatLocalTime, getPollStatusDisplay } from '../../utils/pollDeadline';
+import { getAuthorAvatarUrl } from '../../utils/postLikes';
 import './Cards.css';
 
 export default function PollCard({
@@ -49,9 +50,7 @@ export default function PollCard({
   const hasNoDeadline = !post.poll?.deadline;
   const winnerText = post.poll?.winningOptionText;
 
-  const avatarSrc =
-    post.authorPhoto ||
-    (post.hasAuthorPhoto && post.authorId ? `${API_BASE_URL}/users/${post.authorId}/avatar` : '');
+  const avatarSrc = getAuthorAvatarUrl(post, API_BASE_URL);
 
   const mediaUrls = Array.isArray(post.images)
     ? post.images

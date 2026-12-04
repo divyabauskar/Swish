@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { resolveMediaUrl } from '../utils/postLikes';
 import './SaveCollectionModal.css';
 
 const API = API_BASE_URL;
@@ -134,7 +135,8 @@ export default function SaveCollectionModal({
     }
   };
 
-  const previewImage = postPreview?.image || allSaved?.coverImages?.[0] || '';
+  const previewImage =
+    resolveMediaUrl(postPreview?.image || allSaved?.coverImages?.[0] || '', API);
   const allSavedCount = allSaved?.postCount ?? (isSaved ? 1 : 0);
 
   return createPortal(
@@ -211,7 +213,7 @@ export default function SaveCollectionModal({
 
                 {collections.map((col) => {
                   const inCollection = (col.postIds || []).includes(postIdStr);
-                  const coverImg = col.coverImages?.[0];
+                  const coverImg = resolveMediaUrl(col.coverImages?.[0], API);
                   return (
                     <button
                       type="button"

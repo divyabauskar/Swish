@@ -53,6 +53,9 @@ function buildCollectionMeta(id, name, rawPostIds, visiblePostMap, extra = {}) {
     if (Array.isArray(post.images) && post.images[0]) {
       coverImages.push(post.images[0]);
       if (coverImages.length >= 4) break;
+    } else if (Number.isInteger(post.imageCount) && post.imageCount > 0 && post._id) {
+      coverImages.push(`/post/${post._id}/image/0`);
+      if (coverImages.length >= 4) break;
     }
   }
 

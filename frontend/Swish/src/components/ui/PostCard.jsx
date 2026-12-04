@@ -1,9 +1,11 @@
 import { useRef } from 'react';
+import { API_BASE_URL } from '../../config/api';
 import { Badge, FollowButton, UserAvatar } from './Primitives';
 import { CommentIcon, HeartIcon, MusicIcon } from './Icons';
 import SavePostButton from '../SavePostButton';
 import { formatCategoryLabel, formatRelativeTime } from '../../utils/timeFormat';
 import { formatLocalDate, formatLocalTime, getPollStatusDisplay } from '../../utils/pollDeadline';
+import { getAuthorAvatarUrl, getPostImageUrls } from '../../utils/postLikes';
 import './Cards.css';
 
 export default function PostCard({
@@ -51,6 +53,8 @@ export default function PostCard({
   const hasMenu = canShowFlag || hasOwnerMenu;
 
   const categoryLabel = formatCategoryLabel(post.category);
+  const postImageUrls = getPostImageUrls(post, API_BASE_URL);
+  const authorAvatarUrl = getAuthorAvatarUrl(post, API_BASE_URL);
   const authorSub = [
     post.authorDepartment || post.authorRole || 'Student',
     formatRelativeTime(post.createdAt),
@@ -70,26 +74,16 @@ export default function PostCard({
 
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const px = x / rect.width;
-    const py = y / rect.height;
-    const rotateY = ((px - 0.5) * 5.2).toFixed(2);
-    const rotateX = ((0.5 - py) * 4.4).toFixed(2);
 
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       el.style.setProperty('--mx', `${x.toFixed(1)}px`);
       el.style.setProperty('--my', `${y.toFixed(1)}px`);
-      el.style.setProperty('--rx', `${rotateX}deg`);
-      el.style.setProperty('--ry', `${rotateY}deg`);
     });
   };
 
   const handlePointerLeave = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    const el = cardRef.current;
-    if (!el) return;
-    el.style.setProperty('--rx', '0deg');
-    el.style.setProperty('--ry', '0deg');
   };
 
   const latestComment = comments.length > 0 ? comments[comments.length - 1] : null;
@@ -108,7 +102,7 @@ export default function PostCard({
           className="sw-post-author"
           onClick={() => post.authorId && onNavigateProfile?.(post.authorId)}
         >
-          <UserAvatar src={post.authorPhoto} name={post.authorName || 'Campus User'} size="md" />
+          <UserAvatar src={authorAvatarUrl} name={post.authorName || 'Campus User'} size="md" />
           <div className="sw-post-author-info">
             <div className="sw-post-author-row">
               <p className="sw-post-author-name">{post.authorName || 'Campus User'}</p>
@@ -175,10 +169,10 @@ export default function PostCard({
       <div className="sw-post-content">
         {post.caption && <p className="sw-post-caption">{post.caption}</p>}
 
-        {post.images && post.images.length > 0 && (
+        {postImageUrls.length > 0 && (
           <div className="sw-post-media-wrap">
             <div className="sw-post-media-scroll">
-              {post.images.map((img, idx) => (
+              {postImageUrls.map((img, idx) => (
                 <img
                   key={idx}
                   src={img}
@@ -189,8 +183,8 @@ export default function PostCard({
                 />
               ))}
             </div>
-            {post.images.length > 1 && (
-              <span className="sw-post-media-count">{post.images.length} photos</span>
+            {postImageUrls.length > 1 && (
+              <span className="sw-post-media-count">{postImageUrls.length} photos</span>
             )}
           </div>
         )}
@@ -293,7 +287,11 @@ export default function PostCard({
             type="button"
             className={`sw-action-btn ${isLiked ? 'sw-action-btn--liked' : ''}`}
             aria-label={isLiked ? 'Unlike post' : 'Like post'}
-            onClick={() => onLikeToggle?.(post._id)}
+            aria-pressed={isLiked}
+            onClick={(event) => {
+              event.stopPropagation();
+              onLikeToggle?.(post._id);
+            }}
           >
             <HeartIcon size={18} filled={isLiked} />
             <span>{likeCount}</span>
@@ -315,7 +313,7 @@ export default function PostCard({
         <SavePostButton
           postId={post._id}
           initialSaved={isSaved}
-          postPreview={{ image: post.images?.[0], caption: post.caption }}
+          postPreview={{ image: postImageUrls[0], caption: post.caption }}
           onChange={onSaveChange}
           onError={onSaveError}
           showLabel

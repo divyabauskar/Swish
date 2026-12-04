@@ -101,6 +101,7 @@ function StoryViewerModal({
   const [commentInputFocused, setCommentInputFocused] = useState(false);
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
+  const [likeError, setLikeError] = useState('');
   const [engagementOverrides, setEngagementOverrides] = useState({});
   const [mentionCandidates, setMentionCandidates] = useState([]);
   const [selectedMentions, setSelectedMentions] = useState([]);
@@ -420,6 +421,7 @@ function StoryViewerModal({
   const handleToggleLike = async () => {
     if (!currentStoryId || isStoryExpired || likeBusy) return;
     setLikeBusy(true);
+    setLikeError('');
     try {
       const res = currentEngagement.likedByMe
         ? await axios.delete(`${API_BASE_URL}/stories/${currentStoryId}/like`, {
@@ -448,7 +450,7 @@ function StoryViewerModal({
         });
       }
     } catch (err) {
-      setCommentsError(getErrorMessage(err, "Could not update story like."));
+      setLikeError(getErrorMessage(err, "Could not update story like."));
     } finally {
       setLikeBusy(false);
     }
@@ -829,6 +831,7 @@ function StoryViewerModal({
         </div>
 
         <div className="story-viewer-bottom">
+          {likeError && <div className="story-like-error" role="alert">{likeError}</div>}
           {currentStory.caption && (
             <p className="story-viewer-caption">{currentStory.caption}</p>
           )}

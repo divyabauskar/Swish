@@ -23,6 +23,7 @@ import {
   LogOutIcon,
 } from '../components/ui/Icons';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { getAuthorAvatarUrl, getPostImageUrls, resolveMediaUrl } from '../utils/postLikes';
 import '../components/Stories.css';
 import './MyPosts.css';
 import './Settings.css';
@@ -111,11 +112,14 @@ function FullPost({
   onCollectionsChange,
   onError,
 }) {
+  const postImageUrls = getPostImageUrls(post, API);
+  const avatarUrl = getAuthorAvatarUrl(post, API);
+
   return (
     <article className="ig-post settings-ig-post">
       <div className="ig-post-header">
-        {post.authorPhoto ? (
-          <img src={post.authorPhoto} alt="" className="ig-avatar" />
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className="ig-avatar" />
         ) : (
           <div className="ig-avatar ig-avatar-placeholder">
             {(post.authorName || 'U').charAt(0).toUpperCase()}
@@ -126,9 +130,9 @@ function FullPost({
           {post.location && <p className="ig-location">📍 {post.location}</p>}
         </div>
       </div>
-      {!!post.images?.length && (
+      {postImageUrls.length > 0 && (
         <div className="ig-image-scroll">
-          {post.images.map((image, index) => (
+          {postImageUrls.map((image, index) => (
             <img
               loading="lazy"
               decoding="async"
@@ -151,7 +155,7 @@ function FullPost({
             <SavePostButton
               postId={post._id}
               initialSaved={isSaved}
-              postPreview={{ image: post.images?.[0], caption: post.caption }}
+              postPreview={{ image: postImageUrls[0], caption: post.caption }}
               onChange={onSaveChange}
               onCollectionsChange={onCollectionsChange}
               onError={onError}
@@ -195,13 +199,13 @@ function FullPost({
 }
 
 function CollectionCover({ collection }) {
-  const images = collection?.coverImages || [];
+  const images = (collection?.coverImages || []).map((img) => resolveMediaUrl(img, API));
   if (images.length >= 2) {
     return (
       <div className="settings-collection-collage">
         {[0, 1, 2, 3].map((idx) =>
           images[idx] ? (
-            <img key={idx} src={images[idx]} alt="" />
+            <img key={idx} src={images[idx]} alt="" loading="lazy" decoding="async" />
           ) : (
             <div key={idx} className="settings-collection-collage-pad" />
           )
@@ -210,7 +214,7 @@ function CollectionCover({ collection }) {
     );
   }
   if (images.length === 1) {
-    return <img src={images[0]} alt="" />;
+    return <img src={images[0]} alt="" loading="lazy" decoding="async" />;
   }
   if (collection?.coverText) {
     return (
@@ -239,6 +243,8 @@ export default function Settings() {
   });
 
   const [items, setItems] = useState([]);
+  const [likedLoading, setLikedLoading] = useState(() => section === 'liked');
+  const [collectionPostsLoading, setCollectionPostsLoading] = useState(false);
   const [likedCount, setLikedCount] = useState(null);
   const [blocked, setBlocked] = useState([]);
   const [error, setError] = useState('');
@@ -284,6 +290,7 @@ export default function Settings() {
   }, []);
 
   const fetchCollectionPosts = useCallback(async (collectionId) => {
+    setCollectionPostsLoading(true);
     try {
       const { data } = await axios.get(`${API}/settings/posts/saved`, {
         params: { collectionId },
@@ -292,6 +299,8 @@ export default function Settings() {
       setItems(data || []);
     } catch (e) {
       setError(getErrorMessage(e, 'Could not load saved posts'));
+    } finally {
+      setCollectionPostsLoading(false);
     }
   }, []);
 
@@ -320,16 +329,18 @@ export default function Settings() {
         }
       })
       .catch(() => {});
-    axios
-      .get(`${API}/settings/posts/liked`, { withCredentials: true })
-      .then(({ data }) => {
-        if (active && Array.isArray(data)) setLikedCount(data.length);
-      })
-      .catch(() => {});
+    if (section !== 'liked') {
+      axios
+        .get(`${API}/settings/posts/liked`, { params: { summary: '1' }, withCredentials: true })
+        .then(({ data }) => {
+          if (active && typeof data?.count === 'number') setLikedCount(data.count);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, [nav]);
+  }, [nav]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (section === 'overview') {
@@ -424,12 +435,18 @@ export default function Settings() {
         })
         .catch((e) => {
           if (active) setError(getErrorMessage(e, 'Could not load posts'));
+        })
+        .finally(() => {
+          if (active) setLikedLoading(false);
         });
       return () => {
         active = false;
       };
     }
     if (section === 'saved') {
+      if (savedSummary.allSaved) {
+        return undefined;
+      }
       let active = true;
       axios
         .get(`${API}/saved/collections`, { withCredentials: true })
@@ -450,7 +467,7 @@ export default function Settings() {
         active = false;
       };
     }
-  }, [section]);
+  }, [section, savedSummary.allSaved]);
 
   const activeCollectionId = activeCollection?._id;
   useEffect(() => {
@@ -466,6 +483,9 @@ export default function Settings() {
       })
       .catch((e) => {
         if (active) setError(getErrorMessage(e, 'Could not load saved posts'));
+      })
+      .finally(() => {
+        if (active) setCollectionPostsLoading(false);
       });
     return () => {
       active = false;
@@ -608,8 +628,10 @@ export default function Settings() {
     setActiveCollection(null);
     setEditingCollection(false);
     setShowCreateCollection(false);
+    setLikedLoading(nextSection === 'liked');
+    setCollectionPostsLoading(false);
     if (nextSection === 'archive') setArchiveLoading(true);
-    if (nextSection === 'saved') setCollectionsLoading(true);
+    if (nextSection === 'saved') setCollectionsLoading(!savedSummary.allSaved);
     setSection(nextSection);
   };
 
@@ -824,28 +846,33 @@ export default function Settings() {
             </h2>
           </div>
 
-          {items.length ? (
+          {likedLoading ? (
+            <LoadingState message="Loading liked posts…" />
+          ) : items.length ? (
             <div className="st-grid-three">
-              {items.map((post) => (
-                <button
-                  className="st-post-tile"
-                  key={post._id}
-                  onClick={() => setSelectedPost(post)}
-                  aria-label={`Open post by ${post.authorName || 'Campus user'}`}
-                >
-                  {post.images?.[0] ? (
-                    <img src={post.images[0]} alt="" />
-                  ) : (
-                    <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
-                      {post.caption || post.poll?.question || 'Post'}
+              {items.map((post) => {
+                const postImageUrls = getPostImageUrls(post, API);
+                return (
+                  <button
+                    className="st-post-tile"
+                    key={post._id}
+                    onClick={() => setSelectedPost(post)}
+                    aria-label={`Open post by ${post.authorName || 'Campus user'}`}
+                  >
+                    {postImageUrls[0] ? (
+                      <img src={postImageUrls[0]} alt="" loading="lazy" decoding="async" />
+                    ) : (
+                      <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
+                        {post.caption || post.poll?.question || 'Post'}
+                      </span>
+                    )}
+                    <span className="settings-tile-overlay">
+                      <b>♥</b>
+                      {postImageUrls.length > 1 && <b>▧</b>}
                     </span>
-                  )}
-                  <span className="settings-tile-overlay">
-                    <b>♥</b>
-                    {post.images?.length > 1 && <b>▧</b>}
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <EmptyState
@@ -912,6 +939,7 @@ export default function Settings() {
                 onClick={() => {
                   setItems([]);
                   setError('');
+                  setCollectionPostsLoading(true);
                   setActiveCollection(allSavedCard);
                 }}
               >
@@ -934,6 +962,7 @@ export default function Settings() {
                   onClick={() => {
                     setItems([]);
                     setError('');
+                    setCollectionPostsLoading(true);
                     setActiveCollection(col);
                   }}
                 >
@@ -1021,28 +1050,33 @@ export default function Settings() {
             <h2 className="sw-settings-section-title">{activeCollection.name}</h2>
           )}
 
-          {items.length ? (
+          {collectionPostsLoading ? (
+            <LoadingState message="Loading saved posts…" />
+          ) : items.length ? (
             <div className="st-grid-three">
-              {items.map((post) => (
-                <button
-                  className="st-post-tile"
-                  key={post._id}
-                  onClick={() => setSelectedPost(post)}
-                  aria-label={`Open post by ${post.authorName || 'Campus user'}`}
-                >
-                  {post.images?.[0] ? (
-                    <img src={post.images[0]} alt="" />
-                  ) : (
-                    <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
-                      {post.caption || post.poll?.question || 'Post'}
+              {items.map((post) => {
+                const postImageUrls = getPostImageUrls(post, API);
+                return (
+                  <button
+                    className="st-post-tile"
+                    key={post._id}
+                    onClick={() => setSelectedPost(post)}
+                    aria-label={`Open post by ${post.authorName || 'Campus user'}`}
+                  >
+                    {postImageUrls[0] ? (
+                      <img src={postImageUrls[0]} alt="" loading="lazy" decoding="async" />
+                    ) : (
+                      <span className="settings-tile-caption" style={{ color: 'var(--sw-text-primary)' }}>
+                        {post.caption || post.poll?.question || 'Post'}
+                      </span>
+                    )}
+                    <span className="settings-tile-overlay">
+                      <b>▣</b>
+                      {postImageUrls.length > 1 && <b>▧</b>}
                     </span>
-                  )}
-                  <span className="settings-tile-overlay">
-                    <b>▣</b>
-                    {post.images?.length > 1 && <b>▧</b>}
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <EmptyState

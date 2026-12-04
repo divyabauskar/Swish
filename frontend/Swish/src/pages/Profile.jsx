@@ -4,8 +4,11 @@ import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AppLayout from '../components/AppLayout';
 import { LoadingState, PageHeader } from '../components/ui/Primitives';
+import { HeartIcon } from '../components/ui/Icons';
+import '../components/ui/Cards.css';
 import './Profile.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { getPostImageUrls, isPostLikedByUser, updateLikesArray } from '../utils/postLikes';
 
 const REPORT_REASONS = [
   'Harassment or Bullying',
@@ -52,6 +55,7 @@ const ShowProfile = () => {
   const [userPosts, setUserPosts] = useState([]);
   const [postsPrivate, setPostsPrivate] = useState(false);
   const [selectedPost, setSelectedPost] = useState(null);
+  const likingPostIdsRef = useRef(new Set());
 
   // Modal lists
   const [modalListType, setModalListType] = useState(null); // 'followers' | 'following' | null
@@ -354,6 +358,53 @@ const ShowProfile = () => {
   const closeUserListModal = () => {
     setModalListType(null);
     setUserList([]);
+  };
+
+  const handleTogglePostLike = async (postId) => {
+    const key = String(postId || '');
+    const myUserId = currentUser?._id;
+    if (!key || !myUserId || likingPostIdsRef.current.has(key)) return;
+    likingPostIdsRef.current.add(key);
+
+    const targetPost =
+      (selectedPost && String(selectedPost._id) === key ? selectedPost : null) ||
+      userPosts.find((p) => String(p._id) === key);
+    if (!targetPost) {
+      likingPostIdsRef.current.delete(key);
+      return;
+    }
+
+    const wasLiked = isPostLikedByUser(targetPost.likes, myUserId);
+    const previousLikes = Array.isArray(targetPost.likes) ? targetPost.likes : [];
+    const optimisticLikes = updateLikesArray(previousLikes, myUserId, !wasLiked);
+
+    const applyLikesUpdate = (nextLikes) => {
+      setUserPosts((prev) =>
+        prev.map((p) => (String(p._id) === key ? { ...p, likes: nextLikes } : p))
+      );
+      setSelectedPost((prev) =>
+        prev && String(prev._id) === key ? { ...prev, likes: nextLikes } : prev
+      );
+    };
+
+    applyLikesUpdate(optimisticLikes);
+
+    try {
+      const res = await axios.patch(
+        `${API_BASE_URL}/post/${postId}/like`,
+        {},
+        { withCredentials: true }
+      );
+      if (typeof res.data?.liked === 'boolean') {
+        const syncedLikes = updateLikesArray(previousLikes, myUserId, res.data.liked);
+        applyLikesUpdate(syncedLikes);
+      }
+    } catch (err) {
+      applyLikesUpdate(previousLikes);
+      showToast(getErrorMessage(err), 'error');
+    } finally {
+      likingPostIdsRef.current.delete(key);
+    }
   };
 
   // Edit Profile Handlers (for own profile)
@@ -678,7 +729,8 @@ const ShowProfile = () => {
           ) : (
             <div className="profile-posts-grid">
               {userPosts.map((post) => {
-                const hasImage = post.images && post.images.length > 0;
+                const postImageUrls = getPostImageUrls(post, API_BASE_URL);
+                const hasImage = postImageUrls.length > 0;
                 const likesNum = post.likes?.length || 0;
                 const commentsNum = post.comments?.length || 0;
 
@@ -689,7 +741,7 @@ const ShowProfile = () => {
                     onClick={() => setSelectedPost(post)}
                   >
                     {hasImage ? (
-                      <img loading="lazy" decoding="async" src={post.images[0]} alt="Post thumbnail" className="post-grid-img" />
+                      <img loading="lazy" decoding="async" src={postImageUrls[0]} alt="Post thumbnail" className="post-grid-img" />
                     ) : (
                       <div className="post-grid-text-thumb">
                         <p>{post.caption ? post.caption.slice(0, 60) : 'Text Post'}</p>
@@ -784,13 +836,16 @@ const ShowProfile = () => {
               </div>
             </div>
 
-            {selectedPost.images && selectedPost.images.length > 0 && (
-              <div className="post-detail-images">
-                {selectedPost.images.map((img, idx) => (
-                  <img key={idx} src={img} alt="" />
-                ))}
-              </div>
-            )}
+            {(() => {
+              const selectedImageUrls = getPostImageUrls(selectedPost, API_BASE_URL);
+              return selectedImageUrls.length > 0 ? (
+                <div className="post-detail-images">
+                  {selectedImageUrls.map((img, idx) => (
+                    <img key={idx} src={img} alt="" />
+                  ))}
+                </div>
+              ) : null;
+            })()}
 
             {selectedPost.song && <p className="post-detail-song">🎵 {selectedPost.song}</p>}
 
@@ -798,10 +853,25 @@ const ShowProfile = () => {
               <strong>{displayName}</strong> {selectedPost.caption}
             </p>
 
-            <div style={{ padding: '0 16px 12px', fontSize: '13px', color: '#6B6478' }}>
-              ❤️ {selectedPost.likes?.length || 0} likes &nbsp;•&nbsp; 💬{' '}
-              {selectedPost.comments?.length || 0} comments
-            </div>
+            {(() => {
+              const isSelectedLiked = isPostLikedByUser(selectedPost.likes, currentUser?._id);
+              const selectedLikeCount = Array.isArray(selectedPost.likes) ? selectedPost.likes.length : 0;
+              return (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px 12px', fontSize: '13px', color: '#6B6478' }}>
+                  <button
+                    type="button"
+                    className={`sw-action-btn ${isSelectedLiked ? 'sw-action-btn--liked' : ''}`}
+                    aria-label={isSelectedLiked ? 'Unlike post' : 'Like post'}
+                    aria-pressed={isSelectedLiked}
+                    onClick={() => handleTogglePostLike(selectedPost._id)}
+                  >
+                    <HeartIcon size={18} filled={isSelectedLiked} />
+                    <span>{selectedLikeCount} {selectedLikeCount === 1 ? 'like' : 'likes'}</span>
+                  </button>
+                  <span>💬 {selectedPost.comments?.length || 0} comments</span>
+                </div>
+              );
+            })()}
 
             <button
               type="button"

@@ -17,6 +17,8 @@ async function connectDB() {
   await db.collection("posts").createIndex({ createdAt: -1 });
   await db.collection("posts").createIndex({ createdAt: -1, _id: -1 });
   await db.collection("posts").createIndex({ authorId: 1, createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ archived: 1, poll: 1, createdAt: -1, _id: -1 });
+  await db.collection("posts").createIndex({ likes: 1, createdAt: -1 });
   await db.collection("posts").createIndex({ archived: 1, "poll.question": 1, createdAt: -1, _id: -1 });
   await db.collection("posts").createIndex({ "poll.deadline": 1, "poll.closed": 1 });
   await db.collection("pollVotes").createIndex({ pollId: 1, userId: 1 }, { unique: true });

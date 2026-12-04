@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config/api';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AppLayout from '../components/AppLayout';
@@ -22,6 +22,7 @@ import './MyPosts.css';
 import './Home.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
 import { getPollStatusDisplay } from '../utils/pollDeadline';
+import { isPostLikedByUser } from '../utils/postLikes';
 
 const FEED_PAGE_SIZE = 10;
 
@@ -60,6 +61,7 @@ function Home() {
 
   const [likedPosts, setLikedPosts] = useState({});
   const [likeCounts, setLikeCounts] = useState({});
+  const likingPostIdsRef = useRef(new Set());
   const [savedPostIds, setSavedPostIds] = useState([]);
 
   const [commentsByPost, setCommentsByPost] = useState({});
@@ -142,8 +144,27 @@ function Home() {
         if (isMounted) setStoriesLoading(false);
       });
 
+    const profileRequest = axios.get(`${API_BASE_URL}/profile`, { withCredentials: true });
+    profileRequest
+      .then((profileRes) => {
+        const uid = profileRes.data?._id;
+        if (!isMounted || !uid) return;
+        axios
+          .get(`${API_BASE_URL}/users/${uid}/following`, { withCredentials: true })
+          .then((followingRes) => {
+            if (!isMounted) return;
+            const nextMap = {};
+            (followingRes.data || []).forEach((u) => {
+              if (u?._id) nextMap[String(u._id)] = 'following';
+            });
+            setFollowMap((prev) => ({ ...nextMap, ...prev }));
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
+
     Promise.all([
-      axios.get(`${API_BASE_URL}/profile`, { withCredentials: true }),
+      profileRequest,
       axios.get(`${API_BASE_URL}/post`, {
         params: { limit: FEED_PAGE_SIZE, page: 0 },
         withCredentials: true,
@@ -160,10 +181,8 @@ function Home() {
         const initialComments = {};
 
         postsRes.data.forEach((p) => {
-          initialLiked[p._id] = (p.likes || []).some(
-            (id) => id === profileData._id || id?.toString?.() === profileData._id
-          );
-          initialCounts[p._id] = p.likes?.length || 0;
+          initialLiked[p._id] = isPostLikedByUser(p.likes, profileData._id);
+          initialCounts[p._id] = Array.isArray(p.likes) ? p.likes.length : 0;
           initialComments[p._id] = p.comments || [];
         });
 
@@ -172,20 +191,6 @@ function Home() {
         setCommentsByPost(initialComments);
         setPosts(postsRes.data);
         setHasMorePosts(postsRes.headers['x-has-more'] === 'true');
-
-        if (profileData?._id) {
-          axios
-            .get(`${API_BASE_URL}/users/${profileData._id}/following`, { withCredentials: true })
-            .then((followingRes) => {
-              if (!isMounted) return;
-              const nextMap = {};
-              (followingRes.data || []).forEach((u) => {
-                if (u?._id) nextMap[String(u._id)] = 'following';
-              });
-              setFollowMap((prev) => ({ ...nextMap, ...prev }));
-            })
-            .catch(() => {});
-        }
 
         if (
           highlightId &&
@@ -198,13 +203,11 @@ function Home() {
               const targetPost = singleRes.data;
               setLikedPosts((prev) => ({
                 ...prev,
-                [targetPost._id]: (targetPost.likes || []).some(
-                  (id) => id === profileData._id || id?.toString?.() === profileData._id
-                ),
+                [targetPost._id]: isPostLikedByUser(targetPost.likes, profileData._id),
               }));
               setLikeCounts((prev) => ({
                 ...prev,
-                [targetPost._id]: targetPost.likes?.length || 0,
+                [targetPost._id]: Array.isArray(targetPost.likes) ? targetPost.likes.length : 0,
               }));
               setCommentsByPost((prev) => ({
                 ...prev,
@@ -423,7 +426,10 @@ function Home() {
   };
 
   const handleLikeToggle = (postId) => {
+    if (!postId || likingPostIdsRef.current.has(String(postId))) return;
+    likingPostIdsRef.current.add(String(postId));
     const isLiked = !!likedPosts[postId];
+    const previousCount = likeCounts[postId] || 0;
 
     setLikedPosts((prev) => ({ ...prev, [postId]: !isLiked }));
     setLikeCounts((prev) => {
@@ -433,10 +439,22 @@ function Home() {
 
     axios
       .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
+      .then((res) => {
+        if (typeof res.data?.liked === 'boolean') {
+          setLikedPosts((prev) => ({ ...prev, [postId]: res.data.liked }));
+        }
+        if (typeof res.data?.likeCount === 'number') {
+          setLikeCounts((prev) => ({ ...prev, [postId]: res.data.likeCount }));
+        }
+      })
       .catch((err) => {
         console.error('Error toggling like:', err);
         setLikedPosts((prev) => ({ ...prev, [postId]: isLiked }));
-        setLikeCounts((prev) => ({ ...prev, [postId]: prev[postId] }));
+        setLikeCounts((prev) => ({ ...prev, [postId]: previousCount }));
+        showToast(getErrorMessage(err), 'error');
+      })
+      .finally(() => {
+        likingPostIdsRef.current.delete(String(postId));
       });
   };
 
@@ -566,13 +584,13 @@ function Home() {
         ...Object.fromEntries(
           data.map((post) => [
             post._id,
-            (post.likes || []).some((id) => String(id) === String(profile?._id)),
+            isPostLikedByUser(post.likes, profile?._id),
           ])
         ),
       }));
       setLikeCounts((current) => ({
         ...current,
-        ...Object.fromEntries(data.map((post) => [post._id, post.likes?.length || 0])),
+        ...Object.fromEntries(data.map((post) => [post._id, Array.isArray(post.likes) ? post.likes.length : 0])),
       }));
       setCommentsByPost((current) => ({
         ...current,

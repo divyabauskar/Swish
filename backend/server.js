@@ -58,6 +58,7 @@ const {
   updateCalendarEventByOwner,
   notifyAllUsersOfNewEvent,
 } = require("./services/eventCalendarService");
+const { togglePostLike } = require("./services/postLike");
 
 let app = express();
 let SECRET = process.env.JWT_SECRET;
@@ -998,6 +999,45 @@ function filterBlockedComments(posts, blockedSet) {
   });
 }
 
+const POST_MEDIA_PROJECTION_STAGES = [
+  {
+    $addFields: {
+      imageCount: { $size: { $ifNull: ["$images", []] } },
+      hasAuthorPhoto: {
+        $and: [
+          { $eq: [{ $type: "$authorPhoto" }, "string"] },
+          { $ne: ["$authorPhoto", ""] },
+        ],
+      },
+    },
+  },
+  { $project: { images: 0, authorPhoto: 0 } },
+];
+
+function preparePostList(posts) {
+  return posts.map((post) => {
+    const images = Array.isArray(post.images) ? post.images : [];
+    const { images: _images, authorPhoto, ...postData } = post;
+    const imageCount = Number.isInteger(post.imageCount) ? post.imageCount : images.length;
+    const hasAuthorPhoto = Boolean(
+      post.hasAuthorPhoto || (typeof authorPhoto === "string" && authorPhoto.length > 0)
+    );
+    const keepInlineAvatar =
+      typeof authorPhoto === "string" && authorPhoto.length > 0 && !authorPhoto.startsWith("data:");
+    return {
+      ...postData,
+      hasAuthorPhoto,
+      authorPhoto: keepInlineAvatar
+        ? authorPhoto
+        : hasAuthorPhoto && post.authorId
+          ? `/users/${post.authorId}/avatar`
+          : "",
+      imageCount,
+      imageUrls: Array.from({ length: imageCount }, (_, index) => `/post/${post._id}/image/${index}`),
+    };
+  });
+}
+
 async function createNotificationIfNotBlocked(notifDoc) {
   const senderStr = notifDoc?.senderId ? String(notifDoc.senderId) : null;
   const recipientStr = notifDoc?.recipientId ? String(notifDoc.recipientId) : null;
@@ -1078,16 +1118,19 @@ async function canViewPost(viewerId, post) {
 
 async function filterPostsForViewer(posts, viewerId) {
   if (!posts.length) return posts;
-  const blockedSet = await getBlockedEitherWay(viewerId);
+  const authorIds = [...new Map(posts.filter((post) => post.authorId).map((post) => [String(post.authorId), ObjectId.isValid(post.authorId) ? new ObjectId(post.authorId) : post.authorId])).values()];
+  const [blockedSet, privateAuthors] = await Promise.all([
+    getBlockedEitherWay(viewerId),
+    authorIds.length
+      ? getUserCollec().find({ _id: { $in: authorIds }, isPrivate: true }, { projection: { _id: 1 } }).toArray()
+      : Promise.resolve([]),
+  ]);
   const nonBlockedPosts =
     blockedSet.size > 0
       ? posts.filter((post) => !post.authorId || !blockedSet.has(String(post.authorId)))
       : posts;
   const visiblePosts = filterBlockedComments(nonBlockedPosts, blockedSet);
-  if (!visiblePosts.length) return visiblePosts;
-  const authorIds = [...new Map(visiblePosts.filter((post) => post.authorId).map((post) => [String(post.authorId), ObjectId.isValid(post.authorId) ? new ObjectId(post.authorId) : post.authorId])).values()];
-  const privateAuthors = await getUserCollec().find({ _id: { $in: authorIds }, isPrivate: true }, { projection: { _id: 1 } }).toArray();
-  if (!privateAuthors.length) return visiblePosts;
+  if (!visiblePosts.length || !privateAuthors.length) return visiblePosts;
   const privateIds = privateAuthors.map((user) => user._id);
   const currentIds = [new ObjectId(viewerId), String(viewerId)];
   const follows = await getFollowCollec().find({ followerId: { $in: currentIds }, followingId: { $in: privateIds }, status: "accepted" }).toArray();
@@ -1285,11 +1328,12 @@ app.get("/profile", auth, async (req, res) => {
     const postCollec = getPostCollec();
 
     let _id = new ObjectId(req.user.id);
-    const { followerCount, followingCount } = await syncUserFollowCounts(_id);
-    let obj = await userCollec.findOne({ _id }, { projection: { password: 0 } });
+    const [{ followerCount, followingCount }, obj, postCount] = await Promise.all([
+      syncUserFollowCounts(_id),
+      userCollec.findOne({ _id }, { projection: { password: 0 } }),
+      postCollec.countDocuments({ authorId: _id, archived: { $ne: true } }),
+    ]);
     if (!obj) return res.status(404).send("User not found");
-
-    const postCount = await postCollec.countDocuments({ authorId: _id, archived: { $ne: true } });
 
     res.send({ ...obj, followerCount, followingCount, following: followingCount, followers: followerCount, postCount, relationshipStatus: "self" });
   } catch (err) {
@@ -1307,18 +1351,17 @@ app.get("/profile/:userId", auth, async (req, res) => {
       return res.status(400).send("Invalid user ID");
     }
 
-    if (req.user.id !== req.params.userId) {
-      const blockedSet = await getBlockedEitherWay(req.user.id);
-      if (blockedSet.has(req.params.userId)) {
-        return res.status(404).send("User not found");
-      }
-    }
-
     const targetId = new ObjectId(req.params.userId);
     const currentUserId = new ObjectId(req.user.id);
 
-    const { followerCount, followingCount } = await syncUserFollowCounts(targetId);
-    const user = await userCollec.findOne({ _id: targetId }, { projection: { password: 0 } });
+    const [blockedSet, { followerCount, followingCount }, user] = await Promise.all([
+      req.user.id !== req.params.userId ? getBlockedEitherWay(req.user.id) : Promise.resolve(new Set()),
+      syncUserFollowCounts(targetId),
+      userCollec.findOne({ _id: targetId }, { projection: { password: 0 } }),
+    ]);
+    if (req.user.id !== req.params.userId && blockedSet.has(req.params.userId)) {
+      return res.status(404).send("User not found");
+    }
     if (!user) return res.status(404).send("User not found");
 
     let relationshipStatus = "none";
@@ -1497,7 +1540,22 @@ async function getUserSavedCollectionsPayload(viewerId) {
   }
   const objectIds = [...allIdSet].map((id) => new ObjectId(id));
   const posts = objectIds.length
-    ? await getPostCollec().find({ _id: { $in: objectIds } }).sort({ createdAt: -1 }).toArray()
+    ? await getPostCollec()
+        .aggregate([
+          { $match: { _id: { $in: objectIds } } },
+          { $sort: { createdAt: -1 } },
+          {
+            $project: {
+              _id: 1,
+              authorId: 1,
+              caption: 1,
+              "poll.question": 1,
+              createdAt: 1,
+              imageCount: { $size: { $ifNull: ["$images", []] } },
+            },
+          },
+        ])
+        .toArray()
     : [];
   const visiblePosts = await filterPostsForViewer(posts, viewerId);
   return buildSavedCollectionsPayload(user, visiblePosts);
@@ -1506,11 +1564,14 @@ async function getUserSavedCollectionsPayload(viewerId) {
 app.get("/settings/posts/:kind", auth, async (req, res) => {
   try {
     const id = new ObjectId(req.user.id);
-    const user = await getUserCollec().findOne({ _id: id });
     let filter;
     if (req.params.kind === "liked") {
       filter = { likes: { $in: [id, req.user.id] } };
     } else if (req.params.kind === "saved") {
+      const user = await getUserCollec().findOne(
+        { _id: id },
+        { projection: { savedPostIds: 1, savedCollections: 1 } }
+      );
       const collectionId = req.query.collectionId;
       let targetIds;
       if (collectionId && collectionId !== "all") {
@@ -1527,14 +1588,36 @@ app.get("/settings/posts/:kind", auth, async (req, res) => {
       } else {
         targetIds = user?.savedPostIds || [];
       }
+      if (!targetIds.length) {
+        return res.send(req.query.summary === "1" ? { count: 0 } : []);
+      }
       filter = {
         _id: { $in: targetIds.map((x) => (ObjectId.isValid(x) ? new ObjectId(x) : x)) },
       };
     } else {
       return res.status(404).send("Unknown collection");
     }
-    const posts = await getPostCollec().find(filter).sort({ createdAt: -1 }).limit(100).toArray();
-    res.send(await filterPostsForViewer(posts, req.user.id));
+
+    if (req.query.summary === "1") {
+      const posts = await getPostCollec()
+        .find(filter, { projection: { _id: 1, authorId: 1 } })
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .toArray();
+      const visible = await filterPostsForViewer(posts, req.user.id);
+      return res.send({ count: visible.length });
+    }
+
+    const posts = await getPostCollec()
+      .aggregate([
+        { $match: filter },
+        { $sort: { createdAt: -1 } },
+        { $limit: 100 },
+        ...POST_MEDIA_PROJECTION_STAGES,
+      ])
+      .toArray();
+    const visiblePosts = await filterPostsForViewer(posts, req.user.id);
+    res.send(preparePostList(visiblePosts));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -1970,6 +2053,8 @@ app.post(["/createPost", "/post"], auth, postImageUpload.array("images", 10), as
         : {}),
       archived: false,
       flagged: false,
+      likes: [],
+      likeEvents: [],
       authorId: authorObjectId,
       authorName: authorUser?.fullname || "Campus User",
       authorPhoto: authorUser?.profilePhoto || "",
@@ -1997,19 +2082,25 @@ app.get(["/getPosts", "/post"], auth, async (req, res) => {
     // Polls are collected in Events, and direct events belong exclusively on the Calendar.
     // Exclude both before pagination so they never take up feed slots.
     const fetchedPosts = await postCollec
-      .find({
-        archived: { $ne: true },
-        poll: null,
-        calendarEventId: { $exists: false },
-        "eventDetails.eventStart": { $exists: false },
-      })
-      .sort({ createdAt: -1, _id: -1 })
-      .skip(page * limit)
-      .limit(limit + 1)
+      .aggregate([
+        {
+          $match: {
+            archived: { $ne: true },
+            poll: null,
+            calendarEventId: { $exists: false },
+            "eventDetails.eventStart": { $exists: false },
+          },
+        },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $skip: page * limit },
+        { $limit: limit + 1 },
+        ...POST_MEDIA_PROJECTION_STAGES,
+      ])
       .toArray();
     const hasMore = fetchedPosts.length > limit;
     res.set("X-Has-More", String(hasMore));
-    res.send(await filterPostsForViewer(fetchedPosts.slice(0, limit), req.user.id));
+    const visiblePosts = await filterPostsForViewer(fetchedPosts.slice(0, limit), req.user.id);
+    res.send(preparePostList(visiblePosts));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -2179,7 +2270,7 @@ app.get("/post/:id/image/:index", auth, async (req, res) => {
     const parsed = parseDataUrlImage(post.images?.[0]);
     if (!parsed) return res.status(404).send("Image not found");
     res.set("Content-Type", parsed.mimeType);
-    res.set("Cache-Control", "private, max-age=600");
+    res.set("Cache-Control", "private, max-age=1800");
     return res.send(parsed.buffer);
   } catch (err) {
     return res.status(500).send(err.message);
@@ -2453,10 +2544,17 @@ app.get("/post/:id", auth, async (req, res) => {
     if (!ObjectId.isValid(req.params.id)) {
       return res.status(400).send("Invalid post ID");
     }
-    const post = await getPostCollec().findOne({
-      _id: new ObjectId(req.params.id),
-      archived: { $ne: true },
-    });
+    const [post] = await getPostCollec()
+      .aggregate([
+        {
+          $match: {
+            _id: new ObjectId(req.params.id),
+            archived: { $ne: true },
+          },
+        },
+        ...POST_MEDIA_PROJECTION_STAGES,
+      ])
+      .toArray();
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) {
       return res.status(403).send("Follow this private account to view this post.");
@@ -2465,7 +2563,7 @@ app.get("/post/:id", auth, async (req, res) => {
     if (post.authorId && blockedSet.has(String(post.authorId))) {
       return res.status(403).send("Cannot view this post");
     }
-    const filtered = filterBlockedComments([post], blockedSet)[0];
+    const filtered = preparePostList(filterBlockedComments([post], blockedSet))[0];
     res.json(filtered.poll ? serializePollPost(filtered, new Date()) : filtered);
   } catch (err) {
     res.status(500).send(err.message);
@@ -2618,7 +2716,10 @@ async function getTrendingPosts(limit = 25) {
 
   const winningIds = topPosts.map((p) => p._id);
   const fullPosts = await postCollec
-    .find({ _id: { $in: winningIds } })
+    .aggregate([
+      { $match: { _id: { $in: winningIds } } },
+      ...POST_MEDIA_PROJECTION_STAGES,
+    ])
     .toArray();
 
   const postMap = new Map();
@@ -2785,7 +2886,8 @@ app.get("/explore/trending", auth, async (req, res) => {
       getTrendingPeople(req.user.id, 15),
       getTrendingPosts(25),
     ]);
-    res.send({ trendingPeople, trendingPosts: await filterPostsForViewer(trendingPosts, req.user.id) });
+    const visiblePosts = await filterPostsForViewer(trendingPosts, req.user.id);
+    res.send({ trendingPeople, trendingPosts: preparePostList(visiblePosts) });
   } catch (err) {
     console.error("Error in /explore/trending:", err);
     res.status(500).send(err.message);
@@ -2797,7 +2899,8 @@ app.get(["/explore/posts", "/api/posts/trending", "/api/posts/explore/trending"]
     const parsedLimit = parseInt(req.query.limit, 10);
     const limit = isNaN(parsedLimit) ? 25 : Math.min(Math.max(parsedLimit, 1), 50);
     const posts = await getTrendingPosts(limit);
-    res.send(await filterPostsForViewer(posts, req.user.id));
+    const visiblePosts = await filterPostsForViewer(posts, req.user.id);
+    res.send(preparePostList(visiblePosts));
   } catch (err) {
     console.error("Error in explore trending posts:", err);
     res.status(500).send(err.message);
@@ -2967,7 +3070,10 @@ app.patch("/post/:id/like", auth, async (req, res) => {
     const postId = new ObjectId(req.params.id);
     const userId = new ObjectId(req.user.id);
 
-    const post = await postCollec.findOne({ _id: postId });
+    const post = await postCollec.findOne(
+      { _id: postId },
+      { projection: { authorId: 1, likes: 1, likeEvents: 1 } }
+    );
     if (!post) return res.status(404).send("Post not found");
     if (!(await canViewPost(req.user.id, post))) return res.status(403).send("Follow this private account to interact with its posts.");
 
@@ -2976,61 +3082,20 @@ app.patch("/post/:id/like", auth, async (req, res) => {
       return res.status(403).send("Cannot interact with this post");
     }
 
-    const unlikeResult = await postCollec.findOneAndUpdate(
-      { _id: postId, likes: userId },
-      {
-        $pull: {
-          likes: userId,
-          likeEvents: { user: userId },
-        },
-      },
-      { returnDocument: "after" }
-    );
+    const result = await togglePostLike({
+      postCollec,
+      notifCollec,
+      userCollec,
+      postId,
+      userId,
+      userIdStr: req.user.id,
+      post,
+      createNotificationIfNotBlocked,
+    });
 
-    let liked;
-    let updated;
-
-    if (unlikeResult) {
-      liked = false;
-      updated = unlikeResult;
-
-      await notifCollec.deleteMany({
-        recipientId: post.authorId,
-        senderId: userId,
-        type: "like",
-        postId: postId,
-      });
-    } else {
-      const likeResult = await postCollec.findOneAndUpdate(
-        { _id: postId, likes: { $ne: userId } },
-        {
-          $addToSet: { likes: userId },
-          $push: { likeEvents: { user: userId, at: new Date() } },
-        },
-        { returnDocument: "after" }
-      );
-
-      liked = true;
-      updated = likeResult || (await postCollec.findOne({ _id: postId }));
-
-      const postAuthorIdStr = post.authorId?.toString();
-      if (likeResult && postAuthorIdStr && postAuthorIdStr !== req.user.id) {
-        const actorUser = await userCollec.findOne({ _id: userId });
-        await createNotificationIfNotBlocked({
-          recipientId: post.authorId,
-          senderId: userId,
-          senderName: actorUser?.fullname || "Campus User",
-          senderPhoto: actorUser?.profilePhoto || "",
-          type: "like",
-          postId: postId,
-          status: "unread",
-          createdAt: new Date(),
-        });
-      }
-    }
-
-    res.send({ liked, likeCount: updated.likes?.length || 0 });
+    res.send(result);
   } catch (err) {
+    console.error("Error toggling post like:", err);
     res.status(500).send(err.message);
   }
 });
@@ -3666,11 +3731,14 @@ app.get(["/users/:userId/posts", "/my/posts"], auth, async (req, res) => {
     if (!author) return res.status(404).send("User not found");
     if (!(await canViewUserPosts(req.user.id, { ...author, _id: targetId }))) return res.status(403).send("This account is private. Follow the account to see its posts.");
     const posts = await postCollec
-      .find({ authorId: targetId, archived: { $ne: true } })
-      .sort({ createdAt: -1 })
+      .aggregate([
+        { $match: { authorId: targetId, archived: { $ne: true } } },
+        { $sort: { createdAt: -1 } },
+        ...POST_MEDIA_PROJECTION_STAGES,
+      ])
       .toArray();
 
-    res.send(filterBlockedComments(posts, blockedSet));
+    res.send(preparePostList(filterBlockedComments(posts, blockedSet)));
   } catch (err) {
     res.status(500).send(err.message);
   }
@@ -3911,13 +3979,16 @@ app.get("/faculty/posts", auth, requireFacultyOrAdmin, async (req, res) => {
   try {
     const postCollec = getPostCollec();
     const posts = await postCollec
-      .find({ authorRole: "Student" })
-      .sort({ createdAt: -1 })
+      .aggregate([
+        { $match: { authorRole: "Student" } },
+        { $sort: { flagged: -1, createdAt: -1 } },
+        { $limit: 100 },
+        ...POST_MEDIA_PROJECTION_STAGES,
+      ])
       .toArray();
 
-    posts.sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0));
-
-    res.send(await filterPostsForViewer(posts, req.user.id));
+    const visiblePosts = await filterPostsForViewer(posts, req.user.id);
+    res.send(preparePostList(visiblePosts));
   } catch (err) {
     res.status(500).send(err.message);
   }

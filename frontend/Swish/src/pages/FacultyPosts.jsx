@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { getAuthorAvatarUrl, getPostImageUrls } from '../utils/postLikes';
 
 function FacultyPosts() {
   const [posts, setPosts] = useState([]);
@@ -81,11 +82,13 @@ function FacultyPosts() {
         <div className="myposts-feed">
           {posts.map((post) => {
             const comments = post.comments || [];
+            const avatarUrl = getAuthorAvatarUrl(post, API_BASE_URL);
+            const postImageUrls = getPostImageUrls(post, API_BASE_URL);
             return (
               <div className="ig-post" key={post._id}>
                 <div className="ig-post-header">
-                  {post.authorPhoto ? (
-                    <img src={post.authorPhoto} alt="" className="ig-avatar" />
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="" className="ig-avatar" loading="lazy" decoding="async" />
                   ) : (
                     <div className="ig-avatar ig-avatar-placeholder">
                       {(post.authorName || 'U').charAt(0).toUpperCase()}
@@ -119,9 +122,9 @@ function FacultyPosts() {
                   </div>
                 </div>
 
-                {post.images && post.images.length > 0 && (
+                {postImageUrls.length > 0 && (
                   <div className="ig-image-scroll">
-                    {post.images.map((img, idx) => (
+                    {postImageUrls.map((img, idx) => (
                       <img loading="lazy" decoding="async" key={idx} src={img} alt="" className="ig-image" />
                     ))}
                   </div>

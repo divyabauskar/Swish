@@ -307,6 +307,16 @@
   color: var(--sw-text-primary) !important;
 }
 
+:root[data-theme="dark"] .sw-action-btn--liked,
+:root[data-theme="dark"] .sw-action-btn--liked span {
+  color: var(--sw-accent-red) !important;
+}
+
+:root[data-theme="dark"] .sw-action-btn--liked:hover,
+:root[data-theme="dark"] .sw-action-btn--liked:hover span {
+  color: var(--sw-accent-red-hover) !important;
+}
+
 :root[data-theme="dark"] .sw-main-inner a:not(.sw-btn-primary):not(.sw-btn-secondary),
 :root[data-theme="dark"] .form-back-link,
 :root[data-theme="dark"] .sw-landing-shell a:not(.sw-landing-btn) {

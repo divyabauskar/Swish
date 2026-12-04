@@ -85,4 +85,14 @@ describe("savedCollections helpers", () => {
     assert.equal(payload.collections[1].name, "Empty");
     assert.equal(payload.collections[1].postCount, 0);
   });
+
+  it("derives lightweight image cover URLs from imageCount when images are projected out", () => {
+    const visibleMap = new Map([
+      ["p1", { _id: "p1", imageCount: 2, caption: "Photo post", createdAt: "2026-01-02T00:00:00Z" }],
+      ["p2", { _id: "p2", imageCount: 0, caption: "Text post", createdAt: "2026-01-01T00:00:00Z" }],
+    ]);
+    const meta = buildCollectionMeta("c1", "Photos", ["p1", "p2"], visibleMap);
+    assert.deepEqual(meta.coverImages, ["/post/p1/image/0"]);
+    assert.equal(meta.coverText, "");
+  });
 });

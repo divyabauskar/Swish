@@ -14,6 +14,8 @@ import {
 import '../components/Layout.css';
 import './MyPosts.css';
 import './Explore.css';
+import { getErrorMessage } from '../utils/getErrorMessage';
+import { isPostLikedByUser } from '../utils/postLikes';
 
 function Explore() {
   const nav = useNavigate();
@@ -21,6 +23,7 @@ function Explore() {
   const [profile, setProfile] = useState(null);
   const [savedPostIds, setSavedPostIds] = useState([]);
   const [saveError, setSaveError] = useState('');
+  const [likeError, setLikeError] = useState('');
   const [posts, setPosts] = useState([]);
   const [profiles, setProfiles] = useState([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
@@ -62,7 +65,7 @@ function Explore() {
         const initialComments = {};
 
         postsData.forEach((p) => {
-          initialCounts[p._id] = p.likes?.length || 0;
+          initialCounts[p._id] = Array.isArray(p.likes) ? p.likes.length : 0;
           initialComments[p._id] = p.comments || [];
         });
 
@@ -90,20 +93,24 @@ function Explore() {
   const profileId = profile?._id;
   const derivedLiked = useMemo(() => {
     const map = {};
-    const currentUserId = profileId ? String(profileId) : null;
-    if (!currentUserId) return map;
+    if (!profileId) return map;
 
     posts.forEach((p) => {
-      map[p._id] = (p.likes || []).some(
-        (id) => (id?.toString ? id.toString() : String(id)) === currentUserId
-      );
+      map[p._id] = isPostLikedByUser(p.likes, profileId);
     });
     return map;
   }, [posts, profileId]);
 
+  useEffect(() => {
+    if (!likeError) return undefined;
+    const timer = setTimeout(() => setLikeError(''), 3500);
+    return () => clearTimeout(timer);
+  }, [likeError]);
+
   const handleLikeToggle = (postId) => {
-    if (likingInProgressRef.current.has(postId)) return;
-    likingInProgressRef.current.add(postId);
+    const key = String(postId || '');
+    if (!key || likingInProgressRef.current.has(key)) return;
+    likingInProgressRef.current.add(key);
 
     const wasLiked =
       likedOverrides[postId] !== undefined ? likedOverrides[postId] : !!derivedLiked[postId];
@@ -118,6 +125,7 @@ function Explore() {
     axios
       .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
       .then((res) => {
+        setLikeError('');
         const { liked, likeCount } = res.data || {};
         if (typeof liked === 'boolean') {
           setLikedOverrides((prev) => ({ ...prev, [postId]: liked }));
@@ -130,9 +138,10 @@ function Explore() {
         console.error('Error toggling like:', err);
         setLikedOverrides((prev) => ({ ...prev, [postId]: wasLiked }));
         setLikeCounts((prev) => ({ ...prev, [postId]: prevCount }));
+        setLikeError(getErrorMessage(err));
       })
       .finally(() => {
-        likingInProgressRef.current.delete(postId);
+        likingInProgressRef.current.delete(key);
       });
   };
 
@@ -240,6 +249,11 @@ function Explore() {
       {saveError && (
         <div className="global-toast" role="alert">
           {saveError}
+        </div>
+      )}
+      {likeError && (
+        <div className="global-toast post-toast-error" role="alert">
+          {likeError}
         </div>
       )}
 

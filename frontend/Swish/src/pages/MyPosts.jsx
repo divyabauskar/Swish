@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config/api';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AppLayout from '../components/AppLayout';
@@ -7,6 +7,7 @@ import PostCard from '../components/ui/PostCard';
 import { EmptyState, LoadingState, PageHeader, SecondaryButton } from '../components/ui/Primitives';
 import './MyPosts.css';
 import { getErrorMessage } from '../utils/getErrorMessage';
+import { isPostLikedByUser } from '../utils/postLikes';
 
 const currentTimeMs = () => Date.now();
 
@@ -21,6 +22,7 @@ const MyPosts = () => {
 
   const [likedPosts, setLikedPosts] = useState({});
   const [likeCounts, setLikeCounts] = useState({});
+  const likingPostIdsRef = useRef(new Set());
   const [savedPostIds, setSavedPostIds] = useState([]);
 
   const [commentsByPost, setCommentsByPost] = useState({});
@@ -49,10 +51,8 @@ const MyPosts = () => {
         const initialComments = {};
 
         postsRes.data.forEach((p) => {
-          initialLiked[p._id] = (p.likes || []).some(
-            (id) => id === profileData._id || id?.toString?.() === profileData._id
-          );
-          initialCounts[p._id] = p.likes?.length || 0;
+          initialLiked[p._id] = isPostLikedByUser(p.likes, profileData._id);
+          initialCounts[p._id] = Array.isArray(p.likes) ? p.likes.length : 0;
           initialComments[p._id] = p.comments || [];
         });
 
@@ -135,7 +135,12 @@ const MyPosts = () => {
   };
 
   const handleLikeToggle = (postId) => {
+    const key = String(postId || '');
+    if (!key || likingPostIdsRef.current.has(key)) return;
+    likingPostIdsRef.current.add(key);
+
     const isLiked = !!likedPosts[postId];
+    const previousCount = likeCounts[postId] || 0;
 
     setLikedPosts((prev) => ({ ...prev, [postId]: !isLiked }));
     setLikeCounts((prev) => {
@@ -145,14 +150,22 @@ const MyPosts = () => {
 
     axios
       .patch(`${API_BASE_URL}/post/${postId}/like`, {}, { withCredentials: true })
+      .then((res) => {
+        if (typeof res.data?.liked === 'boolean') {
+          setLikedPosts((prev) => ({ ...prev, [postId]: res.data.liked }));
+        }
+        if (typeof res.data?.likeCount === 'number') {
+          setLikeCounts((prev) => ({ ...prev, [postId]: res.data.likeCount }));
+        }
+      })
       .catch((err) => {
         console.error('Error toggling like:', err);
         setLikedPosts((prev) => ({ ...prev, [postId]: isLiked }));
-        setLikeCounts((prev) => {
-          const current = prev[postId] || 0;
-          return { ...prev, [postId]: isLiked ? current + 1 : Math.max(current - 1, 0) };
-        });
+        setLikeCounts((prev) => ({ ...prev, [postId]: previousCount }));
         showToast(getErrorMessage(err), 'error');
+      })
+      .finally(() => {
+        likingPostIdsRef.current.delete(key);
       });
   };
 

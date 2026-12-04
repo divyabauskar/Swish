@@ -6,13 +6,10 @@
   border-radius: var(--sw-radius-card);
   box-shadow: var(--sw-shadow-xs);
   overflow: hidden;
-  transform: perspective(1100px) translateY(0) scale(1) rotateX(0deg) rotateY(0deg);
-  transform-style: preserve-3d;
   transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.25s ease,
-    box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sw-post-spotlight {
@@ -37,7 +34,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .sw-post-card:hover {
-    transform: perspective(1100px) translateY(-5px) scale(1.012) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transform: translateY(-2px);
     border-color: rgba(129, 100, 197, 0.68);
     box-shadow:
       0 20px 44px rgba(4, 5, 20, 0.32),
@@ -49,25 +46,7 @@
   }
 
   .sw-post-card:hover .sw-post-media-img {
-    transform: scale(1.035) translateZ(18px);
-  }
-
-  .sw-post-card > :not(.sw-post-spotlight) {
-    transform-style: preserve-3d;
-    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .sw-post-card:hover .sw-post-header,
-  .sw-post-card:hover .sw-post-actions {
-    transform: translateZ(12px);
-  }
-
-  .sw-post-card:hover .sw-post-content {
-    transform: translateZ(8px);
-  }
-
-  .sw-post-card:hover .sw-post-media-wrap {
-    transform: translateZ(20px);
+    transform: scale(1.02);
   }
 }
 
